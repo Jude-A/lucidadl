@@ -142,6 +142,7 @@ def _playlist_run_options(value: dict) -> dict:
         "bitrate": opts.get("bitrate") or None,
         "keep_orig": bool(opts.get("keep_orig", False)),
         "force": bool(opts.get("force", False)),
+        "aac_encoder": opts.get("aac_encoder") or "aac",
     }
 
 
@@ -161,7 +162,7 @@ async def _resume_playlist_run(value: dict) -> RunResult:
         organize_on=opts["organize_on"], to_fmt=opts["to_fmt"],
         bitrate=opts["bitrate"], keep_orig=opts["keep_orig"],
         collection=collection, force=opts["force"], quiet_resolve=True,
-        track_numbers=numbers,
+        track_numbers=numbers, aac_encoder=opts.get("aac_encoder", "aac"),
     )
     value["status"] = "incomplete" if result[0]["fail"] or result[1] else "complete"
     value["summary"] = result[0]
@@ -218,6 +219,10 @@ def _service_opts(f):
                           "convert to this format. Bitrate adjustable via --bitrate.")(f)
     f = click.option("--bitrate", default=None,
                      help="Bitrate for --to (e.g. 320k, 256k, 192k).")(f)
+    f = click.option("--aac-encoder", "aac_encoder", default="aac",
+                     type=click.Choice(["aac", "libfdk_aac"]),
+                     help="AAC encoder for --to aac/m4a: 'aac' (ffmpeg native, default) "
+                          "or 'libfdk_aac' (needs ffmpeg built with --enable-libfdk-aac).")(f)
     f = click.option("--keep-original", "keep_orig", is_flag=True,
                      help="Keep the original FLAC alongside the transcoded file.")(f)
     f = click.option("--force", "force", is_flag=True,
@@ -256,7 +261,8 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
                bitrate: Optional[str] = None, keep_orig: bool = False,
                collection: Optional[str] = None, force: bool = False,
                quiet_resolve: bool = False, save_failures: bool = True,
-               track_numbers: Optional[List[str]] = None) -> RunResult:
+               track_numbers: Optional[List[str]] = None,
+               aac_encoder: str = "aac") -> RunResult:
     if not items:
         click.secho("Nothing to download.", fg="yellow")
         return {"ok": 0, "skip": 0, "fail": 0}, []
@@ -267,7 +273,7 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
     tx = None
     if to_fmt:
         downscale = "original"
-        tx = {"fmt": to_fmt, "bitrate": bitrate, "keep": keep_orig}
+        tx = {"fmt": to_fmt, "bitrate": bitrate, "keep": keep_orig, "aac_encoder": aac_encoder}
         if not transcode.available():
             click.secho("⚠ ffmpeg not found — install it (pip install imageio-ffmpeg) "
                         "or drop --to.", fg="red")
@@ -275,6 +281,15 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
             if save_failures:
                 _write_failed(result[1])
             return result
+        if to_fmt in ("aac", "m4a") and aac_encoder == "libfdk_aac":
+            if not transcode.encoder_available("libfdk_aac"):
+                click.secho("⚠ ffmpeg encoder 'libfdk_aac' not found. Install/build ffmpeg with "
+                            "--enable-libfdk-aac, or point LUCIDADL_FFMPEG at that binary, "
+                            "or use --aac-encoder aac.", fg="red")
+                result = _failed_result(items, kind, collection, track_numbers)
+                if save_failures:
+                    _write_failed(result[1])
+                return result
     if organize_on and not organize.mutagen_available():
         click.secho("⚠ mutagen not found — tags can't be read; sorting by "
                     "artist/album will rely on the API metadata (otherwise "
@@ -288,7 +303,8 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
 
     log(f"# lucidadl — kind={kind} service={service} country={cc!r} "
         f"format={downscale} jobs={jobs} dedup={dedup} "
-        f"transcode={to_fmt or '-'}{('@'+bitrate) if (to_fmt and bitrate) else ''}")
+        f"transcode={to_fmt or '-'}{('@'+bitrate) if (to_fmt and bitrate) else ''}"
+        f"{(' aac_encoder='+aac_encoder) if (to_fmt in ('aac','m4a')) else ''}")
     try:
         # Get a Cloudflare cookie: reuse the saved one (no browser at all), else open
         # the browser briefly to solve it. Downloads then run over httpx (RAM-light).
@@ -354,12 +370,12 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
 @click.argument("items", nargs=-1, required=True)
 @_service_opts
 def track_cmd(items, service, country, downscale, out, organize_on, jobs, to_fmt,
-              bitrate, keep_orig, force, hidden):
+              bitrate, keep_orig, force, hidden, aac_encoder):
     """One or more tracks now: track "artist - title" (or URL). Forces the DL."""
     result = asyncio.run(_run(list(items), "track", service, country, downscale, out,
                               hidden, jobs, dedup=False, organize_on=organize_on,
                               to_fmt=to_fmt, bitrate=bitrate, keep_orig=keep_orig,
-                              force=force))
+                              force=force, aac_encoder=aac_encoder))
     _exit_if_failed(result)
 
 
@@ -367,12 +383,12 @@ def track_cmd(items, service, country, downscale, out, organize_on, jobs, to_fmt
 @click.argument("items", nargs=-1, required=True)
 @_service_opts
 def album_cmd(items, service, country, downscale, out, organize_on, jobs,
-              to_fmt, bitrate, keep_orig, force, hidden):
+              to_fmt, bitrate, keep_orig, force, hidden, aac_encoder):
     """One or more albums now: album "artist - album" (or URL), expanded track by track."""
     result = asyncio.run(_run(list(items), "album", service, country, downscale, out,
                               hidden, jobs, dedup=False, organize_on=organize_on,
                               to_fmt=to_fmt, bitrate=bitrate, keep_orig=keep_orig,
-                              force=force))
+                              force=force, aac_encoder=aac_encoder))
     _exit_if_failed(result)
 
 
@@ -383,13 +399,13 @@ def album_cmd(items, service, country, downscale, out, organize_on, jobs,
               help="File of titles/URLs, one per line (def: inputs/tracks.txt).")
 @_service_opts
 def tracks_cmd(file, service, country, downscale, out, organize_on, jobs, to_fmt,
-               bitrate, keep_orig, force, hidden):
+               bitrate, keep_orig, force, hidden, aac_encoder):
     """Download tracks listed in a text file (dedup enabled)."""
     result = asyncio.run(_run(_read_batch(file, "tracks"), "track", service, country,
                               downscale, out,
                               hidden, jobs, dedup=True, organize_on=organize_on,
                               to_fmt=to_fmt, bitrate=bitrate, keep_orig=keep_orig,
-                              force=force))
+                              force=force, aac_encoder=aac_encoder))
     _exit_if_failed(result)
 
 
@@ -398,20 +414,20 @@ def tracks_cmd(file, service, country, downscale, out, organize_on, jobs, to_fmt
               help="File of albums/URLs, one per line (def: inputs/albums.txt).")
 @_service_opts
 def albums_cmd(file, service, country, downscale, out, organize_on, jobs,
-               to_fmt, bitrate, keep_orig, force, hidden):
+               to_fmt, bitrate, keep_orig, force, hidden, aac_encoder):
     """Download albums listed in a text file (dedup enabled)."""
     result = asyncio.run(_run(_read_batch(file, "albums"), "album", service, country,
                               downscale, out,
                               hidden, jobs, dedup=True, organize_on=organize_on,
                               to_fmt=to_fmt, bitrate=bitrate, keep_orig=keep_orig,
-                              force=force))
+                              force=force, aac_encoder=aac_encoder))
     _exit_if_failed(result)
 
 
 @cli.command("retry")
 @_service_opts
 def retry_cmd(service, country, downscale, out, organize_on, jobs, to_fmt,
-              bitrate, keep_orig, force, hidden):
+              bitrate, keep_orig, force, hidden, aac_encoder):
     """Resume an interrupted playlist or re-run the last failed items."""
     pending = _pending_playlist_run()
     if pending:
@@ -423,7 +439,7 @@ def retry_cmd(service, country, downscale, out, organize_on, jobs, to_fmt,
         click.secho("No failures to re-run (failed.txt is empty).", fg="yellow")
         return
     result = asyncio.run(_retry(items, service, country, downscale, out, hidden, jobs,
-                                organize_on, to_fmt, bitrate, keep_orig, force))
+                                organize_on, to_fmt, bitrate, keep_orig, force, aac_encoder))
     _exit_if_failed(result)
 
 
@@ -431,7 +447,7 @@ async def _retry(items: List[FailedItem], service: str, country: Optional[str],
                  downscale: str, out: str, hidden: bool, jobs: int,
                  organize_on: bool = True, to_fmt: Optional[str] = None,
                  bitrate: Optional[str] = None, keep_orig: bool = False,
-                 force: bool = False) -> RunResult:
+                 force: bool = False, aac_encoder: str = "aac") -> RunResult:
     """Retry failures by their original type, then keep only what still failed."""
     totals = {"ok": 0, "skip": 0, "fail": 0}
     remaining: List[FailedItem] = []
@@ -462,7 +478,8 @@ async def _retry(items: List[FailedItem], service: str, country: Optional[str],
                             force=saved.get("force", force),
                             collection=collection or None, save_failures=False,
                             track_numbers=[item.track_no for item in group]
-                            if collection else None)
+                            if collection else None,
+                            aac_encoder=saved.get("aac_encoder", aac_encoder))
         for key in totals:
             totals[key] += result[0][key]
         remaining.extend(result[1])
@@ -500,7 +517,7 @@ async def _search_entries(query, service, hidden=False, country=None):
 
 async def _search(query, service, country, downscale, out, organize_on, jobs,
                   to_fmt, bitrate, keep_orig, hidden,
-                  force=False) -> Optional[RunResult]:
+                  force=False, aac_encoder="aac") -> Optional[RunResult]:
     try:
         entries = await _search_entries(query, service, hidden=hidden, country=country)
     except BrowserClosed:
@@ -544,18 +561,19 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
     kind, item = numbered[int(sel) - 1]
     return await _run([item["url"]], kind, service, country, downscale, out, hidden,
                       jobs, dedup=False, organize_on=organize_on, to_fmt=to_fmt,
-                      bitrate=bitrate, keep_orig=keep_orig, force=force)
+                      bitrate=bitrate, keep_orig=keep_orig, force=force,
+                      aac_encoder=aac_encoder)
 
 
 @cli.command("search")
 @click.argument("query", nargs=-1, required=True)
 @_service_opts
 def search_cmd(query, service, country, downscale, out, organize_on, jobs,
-               to_fmt, bitrate, keep_orig, force, hidden):
+               to_fmt, bitrate, keep_orig, force, hidden, aac_encoder):
     """Interactive search: lists the results, downloads the one you pick."""
     result = asyncio.run(_search(" ".join(query), service, country, downscale, out,
                                  organize_on, jobs, to_fmt, bitrate, keep_orig, hidden,
-                                 force=force))
+                                 force=force, aac_encoder=aac_encoder))
     if result is not None:
         _exit_if_failed(result)
 
@@ -680,7 +698,8 @@ async def _download_playlist_items(collection: str, items: List[str], source: st
                                    out: str, hidden: bool, jobs: int,
                                    organize_on: bool = True, to_fmt=None, bitrate=None,
                                    keep_orig: bool = False, force: bool = False,
-                                   tracks: Optional[List[dict]] = None) -> bool:
+                                   tracks: Optional[List[dict]] = None,
+                                   aac_encoder="aac") -> bool:
     pad = max(2, len(str(len(items))))
     track_numbers = [f"{index:0{pad}d}" for index in range(1, len(items) + 1)]
     track_rows = tracks or [{} for _ in items]
@@ -694,7 +713,7 @@ async def _download_playlist_items(collection: str, items: List[str], source: st
             "service": service, "country": country, "downscale": downscale,
             "out": os.path.abspath(out), "hidden": hidden, "jobs": jobs,
             "organize_on": organize_on, "to_fmt": to_fmt, "bitrate": bitrate,
-            "keep_orig": keep_orig, "force": force,
+            "keep_orig": keep_orig, "force": force, "aac_encoder": aac_encoder,
         },
     }
     try:
@@ -704,7 +723,8 @@ async def _download_playlist_items(collection: str, items: List[str], source: st
     result = await _run(items, "track", service, country, downscale, out, hidden, jobs,
                         dedup=True, organize_on=organize_on, to_fmt=to_fmt,
                         bitrate=bitrate, keep_orig=keep_orig, collection=collection,
-                        force=force, quiet_resolve=True, track_numbers=track_numbers)
+                        force=force, quiet_resolve=True, track_numbers=track_numbers,
+                        aac_encoder=aac_encoder)
     manifest["status"] = "incomplete" if result[0]["fail"] or result[1] else "complete"
     manifest["summary"] = result[0]
     try:
@@ -716,7 +736,7 @@ async def _download_playlist_items(collection: str, items: List[str], source: st
 
 async def _playlist(url, dry_run, service, country, downscale, out, hidden,
                      jobs, organize_on=True, to_fmt=None, bitrate=None, keep_orig=False,
-                     force=False, check_matches=False) -> bool:
+                     force=False, check_matches=False, aac_encoder="aac") -> bool:
     source = playlist_source(url)
     if not source:
         click.secho(
@@ -814,7 +834,7 @@ async def _playlist(url, dry_run, service, country, downscale, out, hidden,
         return await _check_playlist_matches(collection, items, service, country, hidden, jobs)
     return await _download_playlist_items(
         collection, items, url, service, country, downscale, out, hidden, jobs,
-        organize_on, to_fmt, bitrate, keep_orig, force, tracks,
+        organize_on, to_fmt, bitrate, keep_orig, force, tracks, aac_encoder=aac_encoder,
     )
 
 
@@ -825,7 +845,7 @@ async def _playlist(url, dry_run, service, country, downscale, out, hidden,
               help="Resolve every title through lucida without downloading.")
 @_service_opts
 def playlist_cmd(url, dry_run, check_matches, service, country, downscale, out, organize_on, jobs,
-                 to_fmt, bitrate, keep_orig, force, hidden):
+                 to_fmt, bitrate, keep_orig, force, hidden, aac_encoder):
     """Import a public playlist from a supported streaming service.
 
     Apple Music, Spotify, Deezer, YouTube, YouTube Music, Amazon Music, TIDAL,
@@ -836,7 +856,7 @@ def playlist_cmd(url, dry_run, check_matches, service, country, downscale, out, 
     ok = asyncio.run(_playlist(url, dry_run, service, country, downscale, out, hidden,
                                jobs, organize_on, to_fmt=to_fmt, bitrate=bitrate,
                                keep_orig=keep_orig, force=force,
-                               check_matches=check_matches))
+                               check_matches=check_matches, aac_encoder=aac_encoder))
     if not ok:
         raise click.exceptions.Exit(1)
 
@@ -848,7 +868,7 @@ def playlist_cmd(url, dry_run, check_matches, service, country, downscale, out, 
               help="Resolve every title through lucida without downloading.")
 @_service_opts
 def playlist_file_cmd(file, name, check_matches, service, country, downscale, out,
-                      organize_on, jobs, to_fmt, bitrate, keep_orig, force, hidden):
+                      organize_on, jobs, to_fmt, bitrate, keep_orig, force, hidden, aac_encoder):
     """Download a corrected text list as an ordered playlist."""
     items = _read_lines(file)
     if not items:
@@ -869,7 +889,8 @@ def playlist_file_cmd(file, name, check_matches, service, country, downscale, ou
         ], dry_run=False)
         ok = asyncio.run(_download_playlist_items(
             collection, items, os.path.abspath(file), service, country, downscale,
-            out, hidden, jobs, organize_on, to_fmt, bitrate, keep_orig, force))
+            out, hidden, jobs, organize_on, to_fmt, bitrate, keep_orig, force,
+            aac_encoder=aac_encoder))
     if not ok:
         raise click.exceptions.Exit(1)
 

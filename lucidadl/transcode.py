@@ -19,6 +19,9 @@ CHOICES = ["mp3", "aac", "m4a", "opus", "ogg", "flac", "wav"]
 
 
 def ffmpeg_exe() -> str:
+    override = (os.environ.get("LUCIDADL_FFMPEG") or "").strip()
+    if override:
+        return override
     try:
         import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
@@ -35,6 +38,22 @@ def available() -> bool:
         return False
 
 
+def encoder_available(name: str) -> bool:
+    """Check ffmpeg -encoders lists the named encoder (libfdk_aac may be absent)."""
+    try:
+        r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-encoders"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return False
+        needle = f" {name} "
+        for line in (r.stdout or "").splitlines():
+            if needle in line:
+                return True
+        return False
+    except Exception:
+        return False
+
+
 def norm_bitrate(b: Optional[str]) -> Optional[str]:
     """A bare number means kbps: '192' -> '192k'. Avoids ffmpeg reading it as bits/s."""
     if not b:
@@ -45,7 +64,8 @@ def norm_bitrate(b: Optional[str]) -> Optional[str]:
     return b
 
 
-def build_cmd(ff: str, src: str, dst: str, fmt: str, bitrate: Optional[str]) -> List[str]:
+def build_cmd(ff: str, src: str, dst: str, fmt: str, bitrate: Optional[str],
+              aac_encoder: str = "aac") -> List[str]:
     fmt = fmt.lower()
     bitrate = norm_bitrate(bitrate)
     base = [ff, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-map_metadata", "0"]
@@ -54,7 +74,7 @@ def build_cmd(ff: str, src: str, dst: str, fmt: str, bitrate: Optional[str]) -> 
                "-c:a", "libmp3lame", "-b:a", bitrate or "320k"]
     elif fmt in ("aac", "m4a"):
         enc = ["-map", "0:a", "-map", "0:v?", "-c:v", "copy", "-disposition:v", "attached_pic",
-               "-c:a", "aac", "-b:a", bitrate or "256k"]
+               "-c:a", aac_encoder, "-b:a", bitrate or "256k"]
     elif fmt == "opus":
         enc = ["-map", "0:a", "-c:a", "libopus", "-b:a", bitrate or "192k"]
     elif fmt in ("ogg", "vorbis"):
@@ -70,7 +90,8 @@ def build_cmd(ff: str, src: str, dst: str, fmt: str, bitrate: Optional[str]) -> 
 
 
 def transcode(src: str, fmt: str, bitrate: Optional[str] = None,
-              keep_original: bool = False, log=print) -> str:
+              keep_original: bool = False, log=print,
+              aac_encoder: str = "aac") -> str:
     """Transcode `src` to `fmt`; return the new path (or `src` unchanged if already
     that format). On ffmpeg failure raises RuntimeError (caller keeps the original)."""
     fmt = (fmt or "").lower()
@@ -81,7 +102,7 @@ def transcode(src: str, fmt: str, bitrate: Optional[str] = None,
     if src_ext.lower() == ext.lower():
         return src  # already in the target format — nothing to do
     dst = root + ext
-    cmd = build_cmd(ffmpeg_exe(), src, dst, fmt, bitrate)
+    cmd = build_cmd(ffmpeg_exe(), src, dst, fmt, bitrate, aac_encoder=aac_encoder)
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         try:

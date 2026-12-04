@@ -276,6 +276,11 @@ ffmpeg executable:
 lucida album "Artist - Album" --to mp3 --bitrate 320k --jobs 8
 ```
 
+For AAC/M4A output, the default encoder is ffmpeg's native `aac`. To use `libfdk_aac`
+(requires an ffmpeg build compiled with `--enable-libfdk-aac`), pass
+`--aac-encoder libfdk_aac`. You can point lucidadl at a custom ffmpeg binary with
+`LUCIDADL_FFMPEG=/path/to/ffmpeg`.
+
 If conversion fails, the source audio is kept and the item is reported as failed rather
 than silently counted as a success.
 
@@ -287,6 +292,7 @@ Useful download options:
 | `-s, --service` | Search service: `qobuz`, `amazon`, or `grilledcheese` |
 | `--to FORMAT` | Local conversion to MP3, AAC/M4A, Opus, Ogg, FLAC, or WAV |
 | `--bitrate RATE` | Conversion bitrate such as `320k` or `192k` |
+| `--aac-encoder ENC` | AAC encoder for `--to aac/m4a`: `aac` (default) or `libfdk_aac` (needs ffmpeg built with libfdk-aac) |
 | `--keep-original` | Keep the source FLAC after conversion |
 | `--flat` | Place files under `Music/` instead of organizing from tags |
 | `--force` | Ignore download history and fetch the item again |

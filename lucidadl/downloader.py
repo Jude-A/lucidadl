@@ -321,7 +321,8 @@ async def _download_target(client, state, target, country, out, dedup, organize_
             try:
                 converted.append(await asyncio.to_thread(
                     transcode.transcode, fp, tx["fmt"], tx.get("bitrate"),
-                    tx.get("keep", False), lambda *_: None))
+                    tx.get("keep", False), lambda *_: None,
+                    tx.get("aac_encoder", "aac")))
             except Exception as e:
                 log(f"  ⚠ transcode failed ({os.path.basename(fp)}): {e}")
                 converted.append(fp)
