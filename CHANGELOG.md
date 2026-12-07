@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+- `--max-size MB` on every download command caps each track's file size. A larger
+  download is replaced by the best version that fits: Hi-Res FLAC is first reduced to
+  16-bit FLAC, otherwise it is encoded to MP3 at the highest bitrate that fits (320 kbps
+  down to 96 kbps). Tags and cover art are kept.
+
 ## [1.4.3](https://github.com/Jude-A/lucidadl/compare/v1.4.2...v1.4.3) (2026-10-24)
 
 ### Fixed

@@ -199,7 +199,23 @@ def _exit_if_failed(result: RunResult) -> None:
         raise click.exceptions.Exit(1)
 
 
+# Set by the shared --max-size option (see _set_max_size) and read by _run. Kept out of
+# the command signatures so every download command gets it without new parameters.
+_MAX_SIZE_MB: Optional[float] = None
+
+
+def _set_max_size(_ctx, _param, value):
+    global _MAX_SIZE_MB
+    _MAX_SIZE_MB = value
+    return value
+
+
 def _service_opts(f):
+    f = click.option("--max-size", "max_size", type=click.FloatRange(min=1), default=None,
+                     metavar="MB", expose_value=False, callback=_set_max_size,
+                     help="Largest file per track, in MB. A bigger download is replaced "
+                          "by the best version that fits: 16-bit FLAC for Hi-Res, "
+                          "otherwise MP3 at up to 320 kbps.")(f)
     f = click.option("-s", "--service", default="qobuz",
                      help="Source service (qobuz by default; amazon, grilledcheese).")(f)
     f = click.option("--country", default=None, help="Country code (def: NL for qobuz).")(f)
@@ -275,6 +291,15 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
             if save_failures:
                 _write_failed(result[1])
             return result
+    if _MAX_SIZE_MB:
+        tx = dict(tx or {}, max_mb=_MAX_SIZE_MB)
+        if not transcode.available():
+            click.secho("⚠ ffmpeg not found — --max-size needs it to make a smaller "
+                        "version (pip install imageio-ffmpeg).", fg="red")
+            result = _failed_result(items, kind, collection, track_numbers)
+            if save_failures:
+                _write_failed(result[1])
+            return result
     if organize_on and not organize.mutagen_available():
         click.secho("⚠ mutagen not found — tags can't be read; sorting by "
                     "artist/album will rely on the API metadata (otherwise "
@@ -288,7 +313,8 @@ async def _run(items: List[str], kind: str, service: str, country: Optional[str]
 
     log(f"# lucidadl — kind={kind} service={service} country={cc!r} "
         f"format={downscale} jobs={jobs} dedup={dedup} "
-        f"transcode={to_fmt or '-'}{('@'+bitrate) if (to_fmt and bitrate) else ''}")
+        f"transcode={to_fmt or '-'}{('@'+bitrate) if (to_fmt and bitrate) else ''}"
+        + (f" max-size={_MAX_SIZE_MB:g}MB" if _MAX_SIZE_MB else ""))
     try:
         # Get a Cloudflare cookie: reuse the saved one (no browser at all), else open
         # the browser briefly to solve it. Downloads then run over httpx (RAM-light).
