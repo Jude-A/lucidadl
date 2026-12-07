@@ -1199,6 +1199,74 @@ with _patch.object(_cli, "_search_entries",
 check("search: picking the recommended result downloads it without a prompt",
       _run_ok.await_count == 1 and _run_ok.await_args.args[0] == ["real"])
 
+# regression: TUI/CLI search for "the weeknd starboy" on Amazon (captured results,
+# which contain no recording by The Weeknd at all)
+import json as _json
+from lucidadl import tui as _tui_mod
+with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "tests", "fixtures",
+                       "amazon_the_weeknd_starboy.json"),
+          encoding="utf-8") as _f:
+    _amz = _esr(_json.load(_f))
+_amz_q = "the weeknd starboy"
+_amz_entries = _cli._rank_entries(_amz_q, _amz)
+_cands, _rej, _unrel = _cli._partition_entries(_amz_entries)
+check("amazon starboy: no result is HIGH or MEDIUM", not _cands)
+check("amazon starboy: covers listed as rejected, other album tracks hidden",
+      {it["title"] for _, it, _ in _unrel} >= {"Six Feet Under", "True Colors"}
+      and "Starboy" in {it["title"] for _, it, _ in _rej})
+with _patch.object(_cli, "_search_entries", _AsyncMock(return_value=_amz_entries)), \
+        _patch("builtins.input", side_effect=[""]), \
+        _patch.object(_cli, "_run", _AsyncMock()) as _amz_run:
+    _amz_out = _runner.invoke(_cli.cli, ["search", _amz_q]).output
+check("amazon starboy CLI: says no confident original recording was found",
+      "No confident original recording found" in _amz_out
+      and "★" not in _amz_out.split("★ recommended")[0])
+check("amazon starboy CLI: unrelated covers-album tracks are not listed",
+      "Six Feet Under" not in _amz_out and "unrelated result(s) hidden" in _amz_out)
+check("amazon starboy CLI: rejected rows carry reasons",
+      "different artist (Dramatello)" in _amz_out and "karaoke" in _amz_out)
+check("amazon starboy: automatic download refuses",
+      _aio.run(_resolve_url(_StaticSearch(_amz), _amz_q, "amazon", "track",
+                            lambda *_: None, strict=True)) is None
+      and _aio.run(_resolve_url(_StaticSearch(_amz), "The Weeknd - Starboy", "amazon",
+                                "track", lambda *_: None, strict=True)) is None)
+
+
+class _FakeQuestionary:
+    def __init__(self, pick_title, confirm):
+        self.pick_title, self.confirm_answer, self.choices, self.confirmed = \
+            pick_title, confirm, [], False
+
+    def select(self, _message, choices):
+        self.choices = choices
+        pick = next((c.value for c in choices
+                     if getattr(c, "title", None) and self.pick_title in str(c.title)),
+                    "cancel")
+        return _Mock(ask=lambda: pick)
+
+    def confirm(self, _message, default=False):
+        self.confirmed = True
+        return _Mock(ask=lambda: self.confirm_answer)
+
+
+_tui_printed, _tui_went = [], []
+_tui_console = _Mock(print=lambda *a, **k: _tui_printed.append(" ".join(map(str, a))))
+_fq = _FakeQuestionary("Molotov Cocktail Piano  [MCP", confirm=False)
+with _patch.object(_tui_mod, "_ask_text", return_value=_amz_q), \
+        _patch.object(_cli, "_search_entries", _AsyncMock(return_value=_amz_entries)):
+    _tui_mod._search_action({"service": "amazon"}, _tui_console, _cli, _fq,
+                            lambda *a, **k: _tui_went.append(a))
+_tui_titles = [str(getattr(c, "title", "")) for c in _fq.choices]
+check("amazon starboy TUI: picker goes through the matching layer",
+      any("LOW" in t for t in _tui_titles)
+      and not any("HIGH" in t or "MEDIUM" in t for t in _tui_titles))
+check("amazon starboy TUI: unrelated covers-album tracks are not offered",
+      not any("Six Feet Under" in t for t in _tui_titles))
+check("amazon starboy TUI: tells the user no confident original was found",
+      any("No confident original recording found" in line for line in _tui_printed))
+check("amazon starboy TUI: a LOW pick needs confirmation and 'no' downloads nothing",
+      _fq.confirmed and not _tui_went)
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

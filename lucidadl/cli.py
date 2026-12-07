@@ -530,11 +530,46 @@ async def _search_entries(query, service, hidden=False, country=None):
     return _rank_entries(query, res)
 
 
-def _print_search_results(entries):
-    """Print numbered results with confidence badges; return the numbered list."""
+def _partition_entries(entries):
+    """Split ranked entries for display: ``(candidates, rejected, unrelated)``.
+
+    candidates: HIGH / MEDIUM, worth showing first. rejected: LOW but about the
+    requested song (wrong artist, cover, karaoke, remix ...), listed separately with
+    the reason. unrelated: LOW with a title that does not match at all (e.g. the rest
+    of a covers album) — hidden, only counted."""
+    candidates = [e for e in entries if e[2].confidence != matching.LOW]
+    rejected = [e for e in entries
+                if e[2].confidence == matching.LOW and e[2].title_match != matching.WEAK]
+    unrelated = [e for e in entries
+                 if e[2].confidence == matching.LOW and e[2].title_match == matching.WEAK]
+    return candidates, rejected, unrelated
+
+
+def _no_confident_message(query):
+    return (f"No confident original recording found for {query!r}. Nothing below is "
+            "recommended; try `Artist - Title` or another service (-s).")
+
+
+def _print_entry(numbered, kind, item, match):
+    numbered.append((kind, item, match))
+    mark, word, colour = _BADGES[match.confidence]
+    tag = "album " if kind == "album" else ""
+    click.echo(f"  {len(numbered):>2}. ", nl=False)
+    click.secho(f"{mark} {word:<6}", fg=colour, nl=False)
+    click.echo(f"  {tag}{_entry_label(item, kind)}")
+    if match.warnings and match.confidence != matching.HIGH:
+        click.secho(f"             ⚠ {_match_note(match)}", fg=colour, dim=True)
+
+
+def _print_search_results(query, entries):
+    """Print numbered results with confidence badges; return the numbered list.
+    Unrelated results are not listed (and so cannot be picked by number)."""
     numbered = []
+    candidates, rejected, unrelated = _partition_entries(entries)
+    if not any(m.confidence == matching.HIGH for _, _, m in entries):
+        click.secho("\n" + _no_confident_message(query), fg="yellow", bold=True)
     for kind, heading in (("album", "Albums"), ("track", "Tracks")):
-        rows = [(k, it, m) for k, it, m in entries if k == kind]
+        rows = [(k, it, m) for k, it, m in candidates if k == kind]
         if not rows:
             continue
         best = matching.choose_from([m for _, _, m in rows])
@@ -545,18 +580,18 @@ def _print_search_results(entries):
             note = "several equally good matches — pick one"
             colour = "yellow"
         else:
-            note = "no confident match found — check the results before downloading"
+            note = "uncertain — check before downloading"
             colour = "yellow"
         click.secho(f"\n{heading}:", fg="cyan", nl=False)
         click.secho(f"  ({note})", fg=colour)
         for k, it, m in rows:
-            numbered.append((k, it, m))
-            mark, word, colour = _BADGES[m.confidence]
-            click.echo(f"  {len(numbered):>2}. ", nl=False)
-            click.secho(f"{mark} {word:<6}", fg=colour, nl=False)
-            click.echo(f"  {_entry_label(it, k)}")
-            if m.warnings and m.confidence != matching.HIGH:
-                click.secho(f"             ⚠ {_match_note(m)}", fg=colour, dim=True)
+            _print_entry(numbered, k, it, m)
+    if rejected:
+        click.secho("\nRejected — not the requested recording:", fg="red")
+        for k, it, m in rejected:
+            _print_entry(numbered, k, it, m)
+    if unrelated:
+        click.secho(f"\n  ({len(unrelated)} unrelated result(s) hidden)", dim=True)
     return numbered
 
 
@@ -573,9 +608,12 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
                     fg="red")
         return {"ok": 0, "skip": 0, "fail": 1}, []
 
-    numbered = _print_search_results(entries)
-    if not numbered:
+    if not entries:
         click.secho("No results.", fg="yellow")
+        return {"ok": 0, "skip": 0, "fail": 1}, []
+    numbered = _print_search_results(query, entries)
+    if not numbered:
+        click.secho("No result is related to the search.", fg="yellow")
         return {"ok": 0, "skip": 0, "fail": 1}, []
     click.secho("  ★ recommended   ? uncertain — check before downloading   "
                 "✗ unlikely (wrong artist / cover / alternate version)", dim=True)

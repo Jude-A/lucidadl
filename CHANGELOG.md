@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format is based on
   `Artist Title` (without ` - `) are matched as well.
 - `lucida search` and the TUI picker rank results by match confidence, show each
   track's duration and warn about wrong artists and alternate versions. Choosing an
-  unlikely result asks for confirmation.
+  unlikely result asks for confirmation. When the service returns only covers, the
+  picker says no confident original recording was found, lists the covers as rejected
+  and hides unrelated tracks (for example the rest of a covers album).
 
 ## [1.4.3](https://github.com/Jude-A/lucidadl/compare/v1.4.2...v1.4.3) (2026-10-24)
 

@@ -1,9 +1,20 @@
 """Search-result matching: artist identity, title, version markers, duration and
 confidence. Pure stdlib so it runs in the dependency-free release-checks job."""
 
+import json
+import os
 import unittest
 
 from lucidadl import matching as m
+from lucidadl.api import _extract_search_results
+
+FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "amazon_the_weeknd_starboy.json")
+
+
+def amazon_starboy():
+    """The exact Amazon results from the bug report (captured from Lucida)."""
+    with open(FIXTURE, encoding="utf-8") as f:
+        return _extract_search_results(json.load(f))
 
 
 def track(url, title, artists, album="", duration=None):
@@ -258,6 +269,68 @@ class AmbiguityTests(unittest.TestCase):
         item = {"url": "c", "title": "Starboy", "context": "Starboy The Weeknd Starboy"}
         result = m.evaluate("The Weeknd - Starboy", item)
         self.assertEqual(result.confidence, m.MEDIUM)
+
+
+class AmazonStarboyRegressionTests(unittest.TestCase):
+    """`the weeknd starboy` on Amazon returned only covers and karaoke (no recording by
+    The Weeknd). Nothing may be recommended or chosen."""
+
+    QUERIES = ("the weeknd starboy", "The Weeknd - Starboy", "Starboy The Weeknd")
+
+    def setUp(self):
+        self.res = amazon_starboy()
+        self.items = self.res["tracks"] + self.res["albums"]
+
+    def test_fixture_is_the_reported_result_set(self):
+        titles = {it["title"] for it in self.items}
+        for title in ("The Weekend Starboy", "MCP Performs The Weeknd: Starboy",
+                      "Starboy (Originally Performed By The Weeknd) (Piano Karaoke)",
+                      "Starboy (Made Famous by The Weeknd & Daft Punk)"):
+            self.assertIn(title, titles)
+        self.assertFalse(any("Weeknd" in it["artist"] for it in self.items))
+        self.assertTrue(all(it["duration"] for it in self.res["tracks"]))
+
+    def test_every_result_is_rejected(self):
+        for query in self.QUERIES:
+            for bucket in ("tracks", "albums"):
+                for r in m.rank(query, self.res[bucket]):
+                    self.assertEqual(r.confidence, m.LOW, (query, r.item["title"]))
+                self.assertIsNone(m.choose(query, self.res[bucket]), query)
+
+    def test_artist_is_read_from_the_query_even_without_a_credit(self):
+        q = m.resolve_query("the weeknd starboy", self.items)
+        self.assertEqual((q.artist, q.title), ("the weeknd", "starboy"))
+
+    def test_rejection_reasons_name_the_real_problem(self):
+        by_key = {(r.item["title"], r.item["artist"]): r
+                  for r in m.rank("the weeknd starboy", self.res["tracks"])}
+        dramatello = by_key[("The Weekend Starboy", "Dramatello")]
+        self.assertIn("different artist (Dramatello)", dramatello.warnings)
+        piano = by_key[("Starboy", "Molotov Cocktail Piano")]
+        self.assertEqual(piano.artist_role, m.NONE)
+        self.assertTrue(any("cover / tribute" in w for w in piano.warnings))
+        other = by_key[("Six Feet Under", "Molotov Cocktail Piano")]
+        self.assertEqual(other.title_match, m.WEAK)
+        albums = {r.item["title"]: r for r in m.rank("the weeknd starboy", self.res["albums"])}
+        karaoke = albums["Starboy (Originally Performed By The Weeknd) (Piano Karaoke)"]
+        self.assertTrue(any("karaoke" in w for w in karaoke.warnings))
+
+    def test_covers_album_tracks_do_not_inherit_the_album_title(self):
+        for r in m.rank("the weeknd starboy", self.res["tracks"]):
+            self.assertNotEqual(r.artist_role, m.PRIMARY)
+        # Without an artist field the album text must not supply the artist either.
+        bare = {"url": "u", "title": "Starboy", "album": "MCP Performs The Weeknd: Starboy",
+                "context": "Starboy  MCP Performs The Weeknd: Starboy"}
+        self.assertEqual(m.evaluate("The Weeknd - Starboy", bare).confidence, m.LOW)
+
+    def test_the_original_wins_once_it_is_in_the_results(self):
+        real = {"url": "real", "title": "Starboy", "artist": "The Weeknd, Daft Punk",
+                "artists": ["The Weeknd", "Daft Punk"], "album": "Starboy", "duration": 230.0}
+        for query in self.QUERIES:
+            ranked = m.rank(query, self.res["tracks"] + [real])
+            self.assertEqual(ranked[0].url, "real", query)
+            self.assertEqual(m.choose(query, self.res["tracks"] + [real]).url, "real", query)
+            self.assertEqual([r.confidence for r in ranked].count(m.HIGH), 1, query)
 
 
 if __name__ == "__main__":

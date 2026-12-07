@@ -171,9 +171,37 @@ def _infer_split(query: Query, items: Sequence[Dict[str, Any]]) -> Optional[Quer
                     shown[key] = credit
                 votes[key] = votes.get(key, 0) + 1
     if not votes:
-        return None
+        return _infer_split_from_text(query, items)
     best = max(order, key=lambda k: votes[k])   # ties -> first seen (search order)
     return Query(query.raw, shown[best], best[1], False)
+
+
+def _infer_split_from_text(query: Query, items: Sequence[Dict[str, Any]]) -> Optional[Query]:
+    """Fallback when no result credits a prefix/suffix of the query: a search that
+    returned only covers still names the artist in their text ("MCP Performs The
+    Weeknd: Starboy", "Starboy (Originally Performed By The Weeknd)"). Accept a split
+    only when the remaining words are exactly some result's core title AND the artist
+    words appear in a result's title or album. This only ever ADDS an artist
+    requirement, so it can make matching stricter, never looser."""
+    qt = _tokens(query.raw)
+    titles = {tuple(sorted(_tokens(_split_title(it.get("title", ""))[0]))) for it in items}
+    texts = [_tokens(it.get("title", "")) + ["|"] + _tokens(it.get("album") or "")
+             for it in items]
+    best: Optional[Tuple[int, int, str, str]] = None
+    for n in range(1, len(qt)):
+        title_first = qt[:n]
+        if len(title_first) > 1 and title_first[-1] == "by":       # "Title by Artist"
+            title_first = title_first[:-1]
+        for artist, rest in ((qt[:n], qt[n:]), (qt[n:], title_first)):
+            if tuple(sorted(rest)) not in titles:
+                continue
+            forms = [artist] + ([artist[1:]] if len(artist) > 1 and artist[0] == "the" else [])
+            hits = sum(1 for text in texts if any(_contains_seq(text, f) for f in forms))
+            if hits and (best is None or (hits, len(artist)) > best[:2]):
+                best = (hits, len(artist), " ".join(artist), " ".join(rest))
+    if best is None:
+        return None
+    return Query(query.raw, best[2], best[3], False)
 
 
 def resolve_query(query: str, items: Sequence[Dict[str, Any]]) -> Query:
@@ -200,7 +228,13 @@ def _artist_role(requested: str, item: Dict[str, Any]) -> str:
     credits = candidate_credits(item)
     if not credits:
         # Older responses only expose free text: accept the name as a phrase, not a word.
-        ctx = _tokens(item.get("context") or "")
+        # Never let a track inherit identity from its album ("MCP Performs The
+        # Weeknd"): drop the album text from the context before looking.
+        context = item.get("context") or ""
+        album = item.get("album") or ""
+        if album:
+            context = context.replace(album, " ")
+        ctx = _tokens(context)
         primary = _primary_artist(requested)
         return CONTEXT if any(_contains_seq(ctx, f) for f in _artist_token_forms(primary)) \
             else NONE

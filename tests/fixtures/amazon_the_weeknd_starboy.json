@@ -1,0 +1,293 @@
+{
+ "_note": "Lucida Amazon search for 'the weeknd starboy' captured 2026-12-07; artwork removed.",
+ "results": {
+  "albums": [
+   {
+    "id": "B09C4KSLG9",
+    "title": "The Weekend Starboy",
+    "url": "https://music.amazon.com/albums/B09C4KSLG9?musicTerritory=US",
+    "label": "Dropelo Records",
+    "trackCount": 1,
+    "releaseDate": "2021-08-07T00:00:00.000Z",
+    "copyright": "℗© 2021 Dropelo Records",
+    "artists": [
+     {
+      "id": "B00L9M6LAG",
+      "name": "Dramatello",
+      "url": "https://music.amazon.com/artists/B00L9M6LAG"
+     }
+    ]
+   },
+   {
+    "id": "B01N6GIU74",
+    "title": "MCP Performs The Weeknd: Starboy",
+    "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+    "label": "CC Entertainment",
+    "trackCount": 18,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "copyright": "℗© 2016: Cc Entertainment",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ]
+   },
+   {
+    "id": "B0GRX1KLTW",
+    "title": "Starboy (Originally Performed By The Weeknd) (Piano Karaoke)",
+    "url": "https://music.amazon.com/albums/B0GRX1KLTW?musicTerritory=US",
+    "label": "Sing2Music Productions Pty Ltd",
+    "trackCount": 1,
+    "releaseDate": "2016-12-06T00:00:00.000Z",
+    "copyright": "℗© 2016 Sing2Music Productions Pty Ltd",
+    "artists": [
+     {
+      "id": "B003PS57TI",
+      "name": "Sing2Piano",
+      "url": "https://music.amazon.com/artists/B003PS57TI"
+     }
+    ]
+   },
+   {
+    "id": "B0HPMTCNN8",
+    "title": "Starboy (Made Famous by The Weeknd & Daft Punk)",
+    "url": "https://music.amazon.com/albums/B0HPMTCNN8?musicTerritory=US",
+    "label": "The Rework Factory",
+    "trackCount": 1,
+    "releaseDate": "2023-08-15T00:00:00.000Z",
+    "copyright": "℗ 2023 DAFT MUSIC © 2023 The Rework Factory",
+    "artists": [
+     {
+      "id": "B0CF58RDPG",
+      "name": "Hits Selection",
+      "url": "https://music.amazon.com/artists/B0CF58RDPG"
+     }
+    ]
+   }
+  ],
+  "tracks": [
+   {
+    "title": "Six Feet Under",
+    "id": "B01N1S0AD4",
+    "url": "https://music.amazon.com/tracks/B01N1S0AD4?musicTerritory=US",
+    "trackNumber": 10,
+    "durationMs": 237000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "The Weekend Starboy",
+    "id": "B09C4LCQ5M",
+    "url": "https://music.amazon.com/tracks/B09C4LCQ5M?musicTerritory=US",
+    "trackNumber": 1,
+    "durationMs": 140000,
+    "releaseDate": "2021-08-07T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00L9M6LAG",
+      "name": "Dramatello",
+      "url": "https://music.amazon.com/artists/B00L9M6LAG"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B09C4KSLG9",
+     "title": "The Weekend Starboy",
+     "url": "https://music.amazon.com/albums/B09C4KSLG9?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "True Colors",
+    "id": "B01N4DO216",
+    "url": "https://music.amazon.com/tracks/B01N4DO216?musicTerritory=US",
+    "trackNumber": 7,
+    "durationMs": 191000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Die For You",
+    "id": "B01N5F3AMV",
+    "url": "https://music.amazon.com/tracks/B01N5F3AMV?musicTerritory=US",
+    "trackNumber": 17,
+    "durationMs": 275000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Stargirl Interlude",
+    "id": "B01N7HW8V8",
+    "url": "https://music.amazon.com/tracks/B01N7HW8V8?musicTerritory=US",
+    "trackNumber": 8,
+    "durationMs": 115000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "I Feel It Coming",
+    "id": "B01MU0CM31",
+    "url": "https://music.amazon.com/tracks/B01MU0CM31?musicTerritory=US",
+    "trackNumber": 18,
+    "durationMs": 248000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Starboy",
+    "id": "B01N2TMI1L",
+    "url": "https://music.amazon.com/tracks/B01N2TMI1L?musicTerritory=US",
+    "trackNumber": 1,
+    "durationMs": 227000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Rockin'",
+    "id": "B01MSYRZ99",
+    "url": "https://music.amazon.com/tracks/B01MSYRZ99?musicTerritory=US",
+    "trackNumber": 5,
+    "durationMs": 237000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Reminder",
+    "id": "B01N2TMH16",
+    "url": "https://music.amazon.com/tracks/B01N2TMH16?musicTerritory=US",
+    "trackNumber": 4,
+    "durationMs": 226000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   },
+   {
+    "title": "Sidewalks",
+    "id": "B01MU0CNTT",
+    "url": "https://music.amazon.com/tracks/B01MU0CNTT?musicTerritory=US",
+    "trackNumber": 9,
+    "durationMs": 238000,
+    "releaseDate": "2016-12-09T00:00:00.000Z",
+    "artists": [
+     {
+      "id": "B00KSOL1NS",
+      "name": "Molotov Cocktail Piano",
+      "url": "https://music.amazon.com/artists/B00KSOL1NS"
+     }
+    ],
+    "genres": [],
+    "album": {
+     "id": "B01N6GIU74",
+     "title": "MCP Performs The Weeknd: Starboy",
+     "url": "https://music.amazon.com/albums/B01N6GIU74?musicTerritory=US",
+     "releaseDate": null
+    }
+   }
+  ]
+ }
+}

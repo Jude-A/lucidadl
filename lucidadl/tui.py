@@ -424,7 +424,8 @@ def _tools_action(console, cli, questionary) -> bool:
 
 
 def _search_action(s, console, cli, questionary, go) -> bool:
-    from questionary import Choice
+    from questionary import Choice, Separator
+    from rich.markup import escape
     q = _ask_text(questionary, "Search:", "(empty = back)")
     if not q:
         return False
@@ -439,18 +440,28 @@ def _search_action(s, console, cli, questionary, go) -> bool:
     if not entries:
         console.print("[yellow]No results.[/]")
         return True
-    choices = []
-    for kind, it, match in entries:
+    candidates, rejected, unrelated = cli._partition_entries(entries)
+
+    def choice(kind, it, match):
         tag = "💿" if kind == "album" else "🎵"
         mark, word, _ = cli._BADGES[match.confidence]
         note = ""
         if match.warnings and match.confidence != matching.HIGH:
             note = f"  ⚠ {cli._match_note(match)}"
-        choices.append(Choice(f"{mark} {word:<6} {tag} {cli._entry_label(it, kind)}{note}",
-                              (kind, it, match)))
+        return Choice(f"{mark} {word:<6} {tag} {cli._entry_label(it, kind)}{note}",
+                      (kind, it, match))
+
     if not any(m.confidence == matching.HIGH for _, _, m in entries):
-        console.print("[yellow]No confident match found — check the results "
-                      "before downloading.[/]")
+        console.print(f"[yellow]{escape(cli._no_confident_message(q))}[/]")
+    if unrelated:
+        console.print(f"[dim]{len(unrelated)} unrelated result(s) hidden.[/]")
+    if not candidates and not rejected:
+        console.print("[yellow]No result is related to the search.[/]")
+        return True
+    choices = [choice(*e) for e in candidates]
+    if rejected:
+        choices.append(Separator("── rejected: not the requested recording ──"))
+        choices += [choice(*e) for e in rejected]
     choices.append(Choice("← Cancel", "cancel"))
     pick = questionary.select("Result to download (★ recommended, ? uncertain, "
                               "✗ unlikely):", choices=choices).ask()
