@@ -139,12 +139,31 @@ async def ensure_cleared(ctx: BrowserContext, timeout: int = 150) -> bool:
             if not await is_challenged(page):
                 return urlsplit(page.url).netloc == urlsplit(LUCIDA).netloc
             await page.wait_for_timeout(1500)
+            await _click_turnstile(page)
         return (urlsplit(page.url).netloc == urlsplit(LUCIDA).netloc
                 and not await is_challenged(page))
     except PlaywrightError as e:
         if any(s in str(e) for s in ("closed", "Closed", "crash")):
             raise BrowserClosed(str(e))
         raise
+
+
+async def _click_turnstile(page: Page) -> None:
+    """Tick Cloudflare's "Verify you are human" checkbox when it is shown. On a desktop
+    the check usually passes by itself; from server and datacenter addresses Cloudflare
+    shows the Turnstile checkbox and waits for a click that nobody makes. Best effort:
+    the page may be navigating, or the widget may not be there at all."""
+    for frame in page.frames:
+        if "challenges.cloudflare.com" not in frame.url:
+            continue
+        try:
+            element = await frame.frame_element()
+            box = await element.bounding_box()
+            if box and box["width"] > 0:
+                # The checkbox sits at the left edge of the widget, centred vertically.
+                await page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
+        except PlaywrightError:
+            pass
 
 
 async def get_page(ctx: BrowserContext) -> Page:
@@ -182,6 +201,15 @@ async def acquire_clearance(hidden: bool = False) -> Tuple[Optional[str], str]:
         cookies = await ctx.cookies("https://lucida.to")
         cf = next((c["value"] for c in cookies if c["name"] == "cf_clearance"), None)
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-        ua = (await page.evaluate("() => navigator.userAgent")).replace("HeadlessChrome", "Chrome")
+        ua = ""
+        for _ in range(5):  # Cloudflare's redirect can still be landing after the check
+            try:
+                ua = await page.evaluate("() => navigator.userAgent")
+                break
+            except PlaywrightError:
+                await page.wait_for_timeout(1500)
+        if not ua:
+            raise RuntimeError("could not read the browser's user agent")
+        ua = ua.replace("HeadlessChrome", "Chrome")
     save_clearance(cf, ua)
     return cf, ua
