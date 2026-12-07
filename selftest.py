@@ -1111,6 +1111,30 @@ with _patch.object(_cli, "_search", _AsyncMock(return_value=None)):
     _search_cancelled = _runner.invoke(_cli.cli, ["search", "anything"])
 check("search: explicit cancellation returns exit 0", _search_cancelled.exit_code == 0)
 
+# an unusable proxy in the environment (all_proxy=socks://) must not break clients
+import httpx as _httpx
+_proxy_env = {"all_proxy": "socks://127.0.0.1:1080/", "ALL_PROXY": "",
+              "https_proxy": "http://127.0.0.1:8080/", "HTTPS_PROXY": "",
+              "http_proxy": "", "HTTP_PROXY": ""}
+with _patch.dict(_os.environ, _proxy_env):
+    try:
+        _httpx.AsyncClient()
+        _raw_httpx_fails = False
+    except ValueError:
+        _raw_httpx_fails = True
+    _proxy_logs = []
+    _pc = LucidaClient("cf", "ua", log=_proxy_logs.append)
+    try:
+        _aio.run(_pc.start_http())
+        _proxy_client_ok = _pc.http is not None
+    except ValueError:
+        _proxy_client_ok = False
+    finally:
+        _aio.run(_pc.aclose())
+check("proxy: plain httpx rejects all_proxy=socks:// (the reported failure)",
+      _raw_httpx_fails)
+check("proxy: lucidadl client starts despite all_proxy=socks://", _proxy_client_ok)
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

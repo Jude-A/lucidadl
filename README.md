@@ -317,6 +317,9 @@ Common fixes:
 
 - No confident automatic match: use `lucida search` and choose the result manually.
 - Cloudflare or browser failure: run `lucida setup`, then `lucida doctor --live`.
+- "ignoring unsupported proxy": a `*_proxy` variable uses a scheme the HTTP client
+  cannot use (for example `socks://`). lucidadl skips it and uses `https_proxy` when
+  set; to keep traffic on a SOCKS proxy, use `socks5://` and install `socksio`.
 - Unexpected output folder: run `lucida config` and check `LUCIDADL_MUSIC`.
 - Another program uses the `lucida` command: call this application with `lucidadl`.
 
