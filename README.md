@@ -333,6 +333,23 @@ The scheduled task uses `inputs/tracks.txt` or `inputs/albums.txt` under its wor
 directory. A logged-in desktop session is still required if Cloudflare access must be
 renewed.
 
+## Running on a server without a display
+
+lucida.to's Cloudflare check rejects headless browsers, so on a server Chromium needs a
+virtual display. From server and datacenter addresses Cloudflare also shows a "Verify you
+are human" checkbox; lucidadl ticks it while it waits. On Debian or Ubuntu:
+
+```bash
+sudo apt install xvfb libatomic1 pipx
+pipx install lucidadl
+sudo "$(pipx environment --value PIPX_LOCAL_VENVS)/lucidadl/bin/playwright" install-deps chromium
+xvfb-run -a lucida setup
+xvfb-run -a lucida track "Daft Punk - One More Time"
+```
+
+Keep `xvfb-run -a` in front of every command, so lucidadl can refresh Cloudflare access
+on its own when it expires.
+
 ## Application data
 
 The browser profile, access data, configuration, deduplication state, last log,

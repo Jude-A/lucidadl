@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- `setup` and the automatic Cloudflare refresh work on servers: lucidadl ticks
+  Cloudflare's "Verify you are human" checkbox, which datacenter addresses are shown
+  and which nobody was there to click. The README explains running under `xvfb-run`.
+
 ## [1.4.3](https://github.com/Jude-A/lucidadl/compare/v1.4.2...v1.4.3) (2026-10-24)
 
 ### Fixed
