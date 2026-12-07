@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- Automatic downloads no longer pick a cover, karaoke, tribute, remix or sped-up
+  version, or a same-titled track by another artist. A track is downloaded only when
+  the requested artist is the primary credit and the title matches; otherwise the
+  nearest candidate and the reason it was rejected are reported. Searches written as
+  `Artist Title` (without ` - `) are matched as well.
+- `lucida search` and the TUI picker rank results by match confidence, show each
+  track's duration and warn about wrong artists and alternate versions. Choosing an
+  unlikely result asks for confirmation.
+
 ## [1.4.3](https://github.com/Jude-A/lucidadl/compare/v1.4.2...v1.4.3) (2026-10-24)
 
 ### Fixed

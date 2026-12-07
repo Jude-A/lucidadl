@@ -1111,6 +1111,94 @@ with _patch.object(_cli, "_search", _AsyncMock(return_value=None)):
     _search_cancelled = _runner.invoke(_cli.cli, ["search", "anything"])
 check("search: explicit cancellation returns exit 0", _search_cancelled.exit_code == 0)
 
+# search ranking and automatic downloads share one set of matching rules
+from lucidadl.downloader import _resolve_url as _resolve_url
+from lucidadl.api import _extract_search_results as _esr
+
+def _sb(url, title, artists, album, ms):
+    return {"url": url, "title": title, "artists": [{"name": a} for a in artists],
+            "album": {"title": album}, "durationMs": ms}
+
+_starboy_raw = {"results": {"tracks": [
+    _sb("dramatello", "The Weekend Starboy", ["Dramatello"], "The Weekend Starboy", 181000),
+    _sb("mcp", "MCP Performs The Weeknd: Starboy", ["Molotov Cocktail Piano"], "MCP", 228000),
+    _sb("karaoke", "Starboy (Originally Performed By The Weeknd) (Piano Karaoke)",
+        ["Sing2Piano"], "Piano Karaoke Hits", 232000),
+    _sb("hits", "Starboy (Made Famous by The Weeknd & Daft Punk)", ["Hits Selection"],
+        "Hits 2016", 229000),
+    _sb("real", "Starboy", ["The Weeknd", "Daft Punk"], "Starboy", 230000),
+], "albums": []}}
+_starboy = _esr(_starboy_raw)
+check("search extraction keeps duration and the credits list",
+      _starboy["tracks"][4]["duration"] == 230
+      and _starboy["tracks"][4]["artists"] == ["The Weeknd", "Daft Punk"])
+check("search extraction tolerates a missing duration",
+      _esr({"tracks": [{"url": "u", "title": "T"}]})["tracks"][0]["duration"] is None)
+
+
+class _StaticSearch:
+    def __init__(self, res):
+        self.res, self.queries = res, []
+
+    async def search(self, query, _service):
+        self.queries.append(query)
+        return self.res
+
+
+_entries = _cli._rank_entries("The Weeknd - Starboy", _starboy)
+check("search: original recording listed first as HIGH",
+      _entries[0][1]["url"] == "real" and _entries[0][2].confidence == matching.HIGH)
+check("search: covers / karaoke / tribute listed as LOW",
+      all(m.confidence == matching.LOW for _, it, m in _entries if it["url"] != "real"))
+_logs = []
+_auto = _aio.run(_resolve_url(_StaticSearch(_starboy), "The Weeknd - Starboy", "qobuz",
+                              "track", _logs.append, strict=True))
+check("search and automatic download agree on the same candidate",
+      _auto == _entries[0][1]["url"] == matching.choose_from(
+          [m for _, _, m in _entries]).url)
+_bad_only = {"tracks": [t for t in _starboy["tracks"] if t["url"] != "real"], "albums": []}
+_logs = []
+_none = _aio.run(_resolve_url(_StaticSearch(_bad_only), "The Weeknd - Starboy", "qobuz",
+                              "track", _logs.append, strict=True))
+check("automatic download refuses when only covers/karaoke are found",
+      _none is None and any("no confident match" in line for line in _logs))
+check("search: no HIGH entry when only covers/karaoke are found",
+      not any(m.confidence == matching.HIGH
+              for _, _, m in _cli._rank_entries("The Weeknd - Starboy", _bad_only)))
+_logs = []
+check("automatic download: 'Artist Title' without a separator still matches",
+      _aio.run(_resolve_url(_StaticSearch(_starboy), "The Weeknd Starboy", "qobuz", "track",
+                            _logs.append, strict=True)) == "real")
+check("automatic download: title-only query is not auto-picked",
+      _aio.run(_resolve_url(_StaticSearch(_starboy), "Starboy", "qobuz", "track",
+                            _logs.append, strict=True)) is None)
+_ambiguous = {"tracks": [{"url": "a", "title": "Song", "artist": "Artist"},
+                         {"url": "b", "title": "Song", "artist": "Artist"}]}
+check("automatic download: ambiguous candidates are not downloaded",
+      _aio.run(_resolve_url(_StaticSearch(_ambiguous), "Artist - Song", "qobuz", "track",
+                            _logs.append, strict=True)) is None)
+with _patch.object(_cli, "_search_entries",
+                   _AsyncMock(return_value=_cli._rank_entries("The Weeknd - Starboy",
+                                                              _starboy))):
+    with _patch("builtins.input", side_effect=["2", "n"]), \
+            _patch.object(_cli, "_run", _AsyncMock()) as _run_mock:
+        _printed = _runner.invoke(_cli.cli, ["search", "The", "Weeknd", "-", "Starboy"])
+check("search output shows confidence, duration and warnings",
+      "HIGH" in _printed.output and "LOW" in _printed.output and "3:50" in _printed.output
+      and "best match: Starboy" in _printed.output and "karaoke" in _printed.output)
+check("search warns before downloading a LOW result and honours 'no'",
+      "unlikely to be what you searched for" in _printed.output
+      and _run_mock.await_count == 0)
+with _patch.object(_cli, "_search_entries",
+                   _AsyncMock(return_value=_cli._rank_entries("The Weeknd - Starboy",
+                                                              _starboy))):
+    with _patch("builtins.input", side_effect=["1"]), \
+            _patch.object(_cli, "_run", _AsyncMock(return_value=({"ok": 1, "skip": 0,
+                                                                 "fail": 0}, []))) as _run_ok:
+        _runner.invoke(_cli.cli, ["search", "The", "Weeknd", "-", "Starboy"])
+check("search: picking the recommended result downloads it without a prompt",
+      _run_ok.await_count == 1 and _run_ok.await_args.args[0] == ["real"])
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

@@ -45,7 +45,14 @@ def _query_variants(line: str) -> List[str]:
 
 
 async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
-                       log, strict: bool = False, quiet: bool = False) -> Optional[str]:
+                       log, strict: bool = False, quiet: bool = False,
+                       expected_duration: Optional[float] = None) -> Optional[str]:
+    """Search for ``line`` and return a URL only for a HIGH-confidence match.
+
+    Every query variant and fallback service is graded against the ORIGINAL line by
+    ``matching.choose`` (the same rules the interactive search displays), so a broader
+    search can find more candidates but never lowers the bar. When nothing is HIGH,
+    nothing is downloaded — the best rejected candidate is reported instead."""
     line = line.strip()
     if line.lower().startswith("http"):
         return line
@@ -56,34 +63,35 @@ async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
                 services.append(s)
     bucket = "albums" if kind == "album" else "tracks"
     variants = _query_variants(line)
-    explicit_artist = " - " in line
-    uncertain = False
+    nearest: Optional[matching.Match] = None
     for i, svc in enumerate(services):
         for v_idx, q in enumerate(variants):
             res = await client.search(q, svc)
             items = res.get(bucket) or []
             if not items:
                 continue
-            # Automatic matching always checks the primary artist. Broadened variants
-            # request it explicitly too, keeping the intent obvious at the call site.
-            url = matching.pick_best(
-                line, items, require_artist=(v_idx > 0),
-                min_score=5.5 if explicit_artist else None,
-                min_margin=0.25 if explicit_artist else 0.0,
-            )
-            if not url:
-                uncertain = uncertain or explicit_artist
+            ranked = matching.rank(line, items, expected_duration)
+            best = matching.choose_from(ranked)
+            if best is None:
+                top = ranked[0]
+                if nearest is None or matching.strength(top) > matching.strength(nearest):
+                    nearest = top
                 continue
             if not quiet:  # playlists (many items) suppress this per-track confirmation
-                chosen = next((it for it in items if it.get("url") == url), {})
+                chosen = best.item
                 tag = f" [fallback {svc}]" if i else ""
                 via = "" if v_idx == 0 else f' [via "{q}"]'
+                length = matching.format_duration(chosen.get("duration"))
+                length = f" {length}" if length else ""
                 log(f"  ↳ chosen: \"{chosen.get('title', '?')}\" — "
-                    f"{chosen.get('artist', '?')}{tag}{via} (among {len(items)} results)")
-            return url
-    if uncertain and not quiet:
-        log(f"  ↳ no confident match for {line!r}; "
-            "use `lucida search` to choose manually")
+                    f"{chosen.get('artist', '?')}{length}{tag}{via} "
+                    f"(high confidence, among {len(items)} results)")
+            return best.url
+    if nearest is not None and not quiet:
+        why = "; ".join(nearest.warnings) or "several equally good matches"
+        log(f"  ↳ no confident match for {line!r} — nearest: "
+            f"\"{nearest.item.get('title', '?')}\" — {nearest.item.get('artist', '?')} "
+            f"[{nearest.confidence}: {why}]; use `lucida search` to choose manually")
     return None
 
 

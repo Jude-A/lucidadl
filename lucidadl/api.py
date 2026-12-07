@@ -28,6 +28,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from . import paths, utils
+from .matching import duration_seconds
 
 LUCIDA = "https://lucida.to"
 STREAM_ACTION = "/api/fetch/stream/v2"
@@ -461,15 +462,33 @@ def _extract_search_results(data: Any) -> Dict[str, List[Dict[str, Any]]]:
         for it in node.get(kind, []) or []:
             if not isinstance(it, dict) or not it.get("url"):
                 continue
-            artist = ", ".join(a.get("name", "") for a in (it.get("artists") or [])
-                               if isinstance(a, dict) and a.get("name"))
+            names = [a.get("name", "") for a in (it.get("artists") or [])
+                     if isinstance(a, dict) and a.get("name")]
+            artist = ", ".join(names)
             alb = it.get("album") if isinstance(it.get("album"), dict) else {}
             album = alb.get("title", "")
             out[kind].append({
                 "url": it["url"], "title": it.get("title", ""), "artist": artist,
+                # Keep the credits list: the joined string cannot tell
+                # "Tyler, The Creator" from two artists.
+                "artists": names,
                 "album": album, "context": f"{it.get('title', '')} {artist} {album}".strip(),
+                "duration": _search_duration(it),
             })
     return out
+
+
+def _search_duration(item: Dict[str, Any]) -> Optional[float]:
+    """Track length in seconds from whichever field the service exposes, else None."""
+    for key in ("durationMs", "duration_ms", "lengthMs"):
+        value = item.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            return value / 1000.0
+    for key in ("duration", "durationSeconds", "length"):
+        seconds = duration_seconds(item.get(key))
+        if seconds:
+            return seconds
+    return None
 
 
 def _find_results_node(obj: Any, depth: int = 0) -> Optional[Dict[str, Any]]:

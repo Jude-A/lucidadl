@@ -12,7 +12,7 @@ import asyncio
 import os
 import sys
 
-from . import paths, transcode
+from . import matching, paths, transcode
 from .session import load_clearance
 
 _TO_NONE = "(none — keep the source format)"
@@ -440,16 +440,27 @@ def _search_action(s, console, cli, questionary, go) -> bool:
         console.print("[yellow]No results.[/]")
         return True
     choices = []
-    for kind, it in entries:
+    for kind, it, match in entries:
         tag = "💿" if kind == "album" else "🎵"
-        alb = f"  [{it.get('album')}]" if it.get("album") else ""
-        choices.append(Choice(f"{tag} {it.get('title', '?')} — {it.get('artist', '?')}{alb}",
-                              (kind, it)))
+        mark, word, _ = cli._BADGES[match.confidence]
+        note = ""
+        if match.warnings and match.confidence != matching.HIGH:
+            note = f"  ⚠ {cli._match_note(match)}"
+        choices.append(Choice(f"{mark} {word:<6} {tag} {cli._entry_label(it, kind)}{note}",
+                              (kind, it, match)))
+    if not any(m.confidence == matching.HIGH for _, _, m in entries):
+        console.print("[yellow]No confident match found — check the results "
+                      "before downloading.[/]")
     choices.append(Choice("← Cancel", "cancel"))
-    pick = questionary.select("Result to download:", choices=choices).ask()
+    pick = questionary.select("Result to download (★ recommended, ? uncertain, "
+                              "✗ unlikely):", choices=choices).ask()
     if pick in (None, "cancel"):
         return False
-    kind, item = pick
+    kind, item, match = pick
+    if match.confidence == matching.LOW and not questionary.confirm(
+            f"Unlikely match ({cli._match_note(match)}). Download anyway?",
+            default=False).ask():
+        return False
     go([item["url"]], kind, dedup=False)
     return True
 

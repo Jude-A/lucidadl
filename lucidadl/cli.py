@@ -13,7 +13,7 @@ from typing import Dict, List, Optional, Tuple
 import click
 
 from . import __version__
-from . import api, organize, paths, progress, transcode, utils
+from . import api, matching, organize, paths, progress, transcode, utils
 from .api import (LucidaClient, default_country, normalize_service, DOWNSCALE_CHOICES,
                   playlist_source, playlist_source_name, LUCIDA)
 from .downloader import preview_tracks, run_batch
@@ -479,9 +479,43 @@ async def _retry(items: List[FailedItem], service: str, country: Optional[str],
 
 # --- interactive search ----------------------------------------------------
 
+_SEARCH_LIMIT = 15
+_BADGES = {matching.HIGH: ("★", "HIGH", "green"),
+           matching.MEDIUM: ("?", "MEDIUM", "yellow"),
+           matching.LOW: ("✗", "LOW", "red")}
+
+
+def _rank_entries(query, res):
+    """Grade search results with the same rules automatic downloads use.
+
+    Returns ``(kind, item, match)`` triples, albums then tracks, each kind ordered best
+    first (confidence, then score, then the service's own order) and capped at
+    ``_SEARCH_LIMIT``."""
+    entries = []
+    for kind, bucket in (("album", "albums"), ("track", "tracks")):
+        ranked = matching.rank(query, res.get(bucket) or [])
+        entries += [(kind, m.item, m) for m in ranked[:_SEARCH_LIMIT]]
+    return entries
+
+
+def _entry_label(item, kind="track"):
+    """One-line description: title — artist  [album]  m:ss."""
+    parts = [f"{item.get('title', '?')} — {item.get('artist', '?')}"]
+    if kind == "track" and item.get("album"):
+        parts.append(f"[{item['album']}]")
+    length = matching.format_duration(item.get("duration"))
+    if length:
+        parts.append(length)
+    return "  ".join(parts)
+
+
+def _match_note(match):
+    return "; ".join(match.warnings)
+
+
 async def _search_entries(query, service, hidden=False, country=None):
-    """Run a search and return a flat list of (kind, item) entries (albums then tracks).
-    Shared by the CLI `search` prompt and the TUI's arrow-key picker."""
+    """Run a search and return ranked ``(kind, item, match)`` entries (albums then
+    tracks). Shared by the CLI `search` prompt and the TUI's arrow-key picker."""
     cc = country or default_country(service)
     cf, ua = load_clearance()
     if not ua:
@@ -493,9 +527,37 @@ async def _search_entries(query, service, hidden=False, country=None):
         res = await client.search(query, service)
     finally:
         await client.aclose()
-    entries = [("album", it) for it in (res.get("albums") or [])[:15]]
-    entries += [("track", it) for it in (res.get("tracks") or [])[:15]]
-    return entries
+    return _rank_entries(query, res)
+
+
+def _print_search_results(entries):
+    """Print numbered results with confidence badges; return the numbered list."""
+    numbered = []
+    for kind, heading in (("album", "Albums"), ("track", "Tracks")):
+        rows = [(k, it, m) for k, it, m in entries if k == kind]
+        if not rows:
+            continue
+        best = matching.choose_from([m for _, _, m in rows])
+        if best is not None:
+            note = f"best match: {best.item.get('title', '?')} — {best.item.get('artist', '?')}"
+            colour = "green"
+        elif any(m.confidence == matching.HIGH for _, _, m in rows):
+            note = "several equally good matches — pick one"
+            colour = "yellow"
+        else:
+            note = "no confident match found — check the results before downloading"
+            colour = "yellow"
+        click.secho(f"\n{heading}:", fg="cyan", nl=False)
+        click.secho(f"  ({note})", fg=colour)
+        for k, it, m in rows:
+            numbered.append((k, it, m))
+            mark, word, colour = _BADGES[m.confidence]
+            click.echo(f"  {len(numbered):>2}. ", nl=False)
+            click.secho(f"{mark} {word:<6}", fg=colour, nl=False)
+            click.echo(f"  {_entry_label(it, k)}")
+            if m.warnings and m.confidence != matching.HIGH:
+                click.secho(f"             ⚠ {_match_note(m)}", fg=colour, dim=True)
+    return numbered
 
 
 async def _search(query, service, country, downscale, out, organize_on, jobs,
@@ -511,25 +573,12 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
                     fg="red")
         return {"ok": 0, "skip": 0, "fail": 1}, []
 
-    albums = [it for kind, it in entries if kind == "album"]
-    tracks = [it for kind, it in entries if kind == "track"]
-    numbered = []
-    if albums:
-        click.secho("\nAlbums:", fg="cyan")
-        for it in albums:
-            numbered.append(("album", it))
-            click.echo(f"  {len(numbered):>2}. {it.get('title', '?')} — "
-                       f"{it.get('artist', '?')}")
-    if tracks:
-        click.secho("\nTracks:", fg="cyan")
-        for it in tracks:
-            numbered.append(("track", it))
-            alb = f"  [{it.get('album', '')}]" if it.get("album") else ""
-            click.echo(f"  {len(numbered):>2}. {it.get('title', '?')} — "
-                       f"{it.get('artist', '?')}{alb}")
+    numbered = _print_search_results(entries)
     if not numbered:
         click.secho("No results.", fg="yellow")
         return {"ok": 0, "skip": 0, "fail": 1}, []
+    click.secho("  ★ recommended   ? uncertain — check before downloading   "
+                "✗ unlikely (wrong artist / cover / alternate version)", dim=True)
 
     try:
         sel = (await asyncio.to_thread(input, "\nNumber to download (Enter = cancel): ")).strip()
@@ -541,7 +590,17 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
     if not sel.isdigit() or not (1 <= int(sel) <= len(numbered)):
         click.secho("Invalid selection.", fg="red")
         return {"ok": 0, "skip": 0, "fail": 1}, []
-    kind, item = numbered[int(sel) - 1]
+    kind, item, match = numbered[int(sel) - 1]
+    if match.confidence == matching.LOW:
+        click.secho(f"This result is unlikely to be what you searched for: "
+                    f"{_match_note(match)}.", fg="red")
+        try:
+            sure = (await asyncio.to_thread(input, "Download anyway? [y/N]: ")).strip()
+        except EOFError:
+            sure = ""
+        if sure.lower() not in ("y", "yes"):
+            click.echo("Cancelled.")
+            return None
     return await _run([item["url"]], kind, service, country, downscale, out, hidden,
                       jobs, dedup=False, organize_on=organize_on, to_fmt=to_fmt,
                       bitrate=bitrate, keep_orig=keep_orig, force=force)
