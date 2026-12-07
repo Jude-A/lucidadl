@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format is based on
   reported as such instead of "No results"; a hanging one is given up after 45 seconds.
 - `lucida track "Artist Title"` (without ` - `) retries with the title alone, like
   `Artist - Title` already did.
+- A version typed after the title (`d4vd - Romantic Homicide live`) now matches the
+  source's bracketed form, "(Live)" or "(Live Version)", instead of being rejected as an
+  unrequested live version.
+- When lucida.to answers every search with an error (such as Cloudflare 521), the
+  download reports that the service is down instead of only "not found".
 - Automatic downloads no longer pick a cover, karaoke, tribute, remix or sped-up
   version, or a same-titled track by another artist. A track is downloaded only when
   the requested artist is the primary credit and the title matches; otherwise the

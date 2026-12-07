@@ -213,6 +213,42 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(result.confidence, m.MEDIUM)
 
 
+class RequestedLiveVersionTests(unittest.TestCase):
+    """`d4vd - Romantic Homicide live`: Amazon lists "(Live)", Qobuz "(Live Version)"."""
+
+    STUDIO = track("studio", "Romantic Homicide", ["d4vd"], "Romantic Homicide", 133)
+    AMAZON_LIVE = track("live", "Romantic Homicide (Live)", ["d4vd"],
+                        "Romantic Homicide (Live Version)", 242)
+    QOBUZ_LIVE = track("livever", "Romantic Homicide (Live Version)", ["d4vd"],
+                       "Romantic Homicide (Live Version)", 241)
+    KARAOKE = track("k", "Romantic Homicide (made popular by d4vd) [karaoke version]",
+                    ["Party Tyme"], "Karaoke", 135)
+
+    def test_live_typed_after_the_title_selects_the_live_version(self):
+        for query in ("d4vd - Romantic Homicide live", "d4vd Romantic Homicide live",
+                      "d4vd - Romantic Homicide (Live)", "d4vd - Romantic Homicide Live Version"):
+            for live in (self.AMAZON_LIVE, self.QOBUZ_LIVE):
+                items = [self.STUDIO, live, self.KARAOKE]
+                self.assertEqual(m.choose(query, items).url, live["url"], (query, live["title"]))
+            self.assertEqual(m.evaluate(query, self.KARAOKE).confidence, m.LOW, query)
+
+    def test_plain_title_still_prefers_the_studio_recording(self):
+        items = [self.AMAZON_LIVE, self.QOBUZ_LIVE, self.STUDIO]
+        self.assertEqual(m.choose("d4vd - Romantic Homicide", items).url, "studio")
+        for live in (self.AMAZON_LIVE, self.QOBUZ_LIVE):
+            self.assertEqual(m.evaluate("d4vd - Romantic Homicide", live).confidence, m.LOW)
+
+    def test_marker_word_that_is_part_of_the_title_is_not_a_request(self):
+        live = track("l", "Live Forever (Live at Knebworth)", ["Oasis"])
+        self.assertEqual(m.evaluate("Oasis - Live Forever", live).confidence, m.LOW)
+        self.assertEqual(m.evaluate("Goo Goo Dolls - Acoustic #3",
+                                    track("a", "Acoustic #3", ["The Goo Goo Dolls"])).confidence,
+                         m.HIGH)
+        self.assertEqual(m.evaluate("Goo Goo Dolls - Acoustic #3",
+                                    track("a", "Acoustic #3 (Acoustic Version)",
+                                          ["The Goo Goo Dolls"])).confidence, m.LOW)
+
+
 class DurationTests(unittest.TestCase):
     def test_missing_duration_does_not_break_matching(self):
         item = track("x", "Starboy", ["The Weeknd"])

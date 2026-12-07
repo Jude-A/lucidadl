@@ -1360,6 +1360,19 @@ check("workflow TUI: picking it downloads that track without a warning prompt",
       and _wf_went[0][0][0].startswith("https://music.amazon.com/tracks/B01LYL796X")
       and _wf_went[0][1] == "track")
 
+# lucida.to down (Cloudflare 521 on every search) is reported as an outage
+_down_logs = []
+_down_url = _aio.run(_resolve_url(_RouteSearch({}), "d4vd - Romantic Homicide live", "amazon",
+                                  "track", _down_logs.append))
+check("outage: every search failing is reported as lucida.to down, not a missing song",
+      _down_url is None and any("lucida.to did not answer any search" in ln
+                                and "HTTP 524" in ln for ln in _down_logs))
+_part_logs = []
+_aio.run(_resolve_url(_RouteSearch({("amazon", "the weeknd starboy"): _amz}),
+                      "the weeknd starboy", "amazon", "track", _part_logs.append, strict=True))
+check("outage: a real answer with no match is not reported as an outage",
+      not any("did not answer" in ln for ln in _part_logs))
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

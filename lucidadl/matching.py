@@ -150,6 +150,7 @@ def _infer_split(query: Query, items: Sequence[Dict[str, Any]]) -> Optional[Quer
     order: List[Tuple[str, str]] = []
     for item in items:
         cand_title = _tokens(_split_title(item.get("title", ""))[0])
+        full_title = item.get("title", "")
         for credit in candidate_credits(item):
             for at in _artist_token_forms(credit):
                 n = len(at)
@@ -163,7 +164,10 @@ def _infer_split(query: Query, items: Sequence[Dict[str, Any]]) -> Optional[Quer
                         rest = rest[:-1]
                 else:
                     continue
-                if not rest or sorted(rest) != sorted(cand_title):
+                # The rest must be this result's title, optionally plus its bracketed
+                # qualifier ("romantic homicide live" = "Romantic Homicide (Live)").
+                if not rest or (sorted(rest) != sorted(cand_title)
+                                and _title_match(" ".join(rest), full_title)[0] != EXACT):
                     continue
                 key = (" ".join(at), " ".join(rest))
                 if key not in votes:
@@ -329,13 +333,23 @@ def _title_match(requested: str, candidate: str) -> Tuple[str, float, List[str]]
     req_extra = [t for s in req_segs if not _segment_is_neutral(s) for t in _tokens(s)]
     missing_extra = [t for t in req_extra if t not in cand_all]
     extras = [s for s in cand_segs if not _segment_is_neutral(s)
-              and not set(_tokens(s)) <= set(req_extra) | set(rq)]
+              and not set(_tokens(s)) - _NEUTRAL_WORDS <= set(req_extra) | set(rq)]
     if not rq:
         return WEAK, 0.0, extras
     if rq == cq and not missing_extra:
         return (EXTRA, 3.0, extras) if extras else (EXACT, 4.0, [])
     if sorted(rq) == sorted(cq) and not missing_extra:
         return REORDERED, 2.5, extras
+    # "Romantic Homicide live" vs "Romantic Homicide (Live Version)": the words typed
+    # after the title are the candidate's bracketed qualifier.
+    tail = rq[len(cq):]
+    if cq and rq[:len(cq)] == cq and tail and not missing_extra:
+        seg_words = [t for seg in cand_segs for t in _tokens(seg)]
+        if set(tail) - _NEUTRAL_WORDS <= set(seg_words) and all(
+                _segment_is_neutral(seg)
+                or all(t in tail or t in _NEUTRAL_WORDS for t in _tokens(seg))
+                for seg in cand_segs):
+            return EXACT, 4.0, []
     rset, cset = set(rq + req_extra), set(cq) | (cand_all if req_extra else set())
     recall = len(rset & cset) / len(rset)
     precision = len(rset & set(cq)) / len(set(cq)) if cq else 0.0
@@ -393,8 +407,17 @@ def _version_flags(item: Dict[str, Any], query: Query,
     qn = _norm(query.raw)
     # "Oasis - Live Forever" asks for the song, not a live version: ambiguous words
     # count as requested only outside the requested title's core words.
-    _, req_segs = _split_title(query.title)
-    q_outside = _norm(" ".join([query.artist] + req_segs))
+    # Ambiguous words count as requested only beyond the candidate's own title words:
+    # "Oasis - Live Forever" does not ask for "(Live at ...)", while
+    # "d4vd - Romantic Homicide live" does ask for "(Live)".
+    core_left = _tokens(_split_title(item.get("title", ""))[0])
+    outside = []
+    for token in _tokens(query.raw):
+        if token in core_left:
+            core_left.remove(token)
+        else:
+            outside.append(token)
+    q_outside = " ".join(outside)
     title = item.get("title", "")
     hard = _markers(_norm(title), qn, _HARD_MARKERS)
     _, segments = _split_title(title)
@@ -404,9 +427,9 @@ def _version_flags(item: Dict[str, Any], query: Query,
         if label not in hard:
             hard.append(label)
     for pattern, label in _SOFT_MARKERS:                  # "Acoustic Version" in the core
-        if (re.search(pattern + r"\s+(?:version|ver|session|sessions)\b", _norm(title))
-                and not re.search(pattern + r"\s+(?:version|ver|session|sessions)\b", qn)
-                and label not in hard):
+        with_version = r"(?:" + pattern + r")\s+(?:version|ver|session|sessions)\b"
+        if (re.search(with_version, _norm(title))
+                and not re.search(pattern, q_outside) and label not in hard):
             hard.append(label)
     soft = []
     if not is_requested_artist:

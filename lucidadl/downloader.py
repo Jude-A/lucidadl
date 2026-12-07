@@ -128,12 +128,17 @@ async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
     services = _services_for(service, strict)
     bucket = "albums" if kind == "album" else "tracks"
     nearest: Optional[matching.Match] = None
+    searches = 0
+    failures: List[str] = []
     for i, svc in enumerate(services):
         variants = _query_variants(line)
         v_idx = 0
         while v_idx < len(variants):
             q = variants[v_idx]
             res = await client.search(q, svc)
+            searches += 1
+            if res.get("error"):
+                failures.append(f"{svc}: {res['error']}")
             items = res.get(bucket) or []
             if v_idx == 0 and len(variants) == 1:
                 # "Artist Title" without a separator: learn the split from the results.
@@ -158,6 +163,13 @@ async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
                     f"{chosen.get('artist', '?')}{length}{tag}{via} "
                     f"(high confidence, among {len(items)} results)")
             return best.url
+    if searches and len(failures) == searches:
+        # Every request failed upstream (e.g. Cloudflare 521 "web server is down"):
+        # nothing was searched, so do not let this read as "no such song".
+        seen_errors = list(dict.fromkeys(failures))
+        log(f"  ↳ lucida.to did not answer any search ({'; '.join(seen_errors)}) — "
+            "the service is down, not the song missing; try again later")
+        return None
     if nearest is not None and not quiet:
         why = "; ".join(nearest.warnings) or "several equally good matches"
         log(f"  ↳ no confident match for {line!r} — nearest: "
