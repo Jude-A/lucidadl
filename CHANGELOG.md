@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+- Search and downloads no longer fail with "Unknown scheme for proxy URL" when the
+  environment sets a proxy httpx cannot use (such as `all_proxy=socks://...`). That
+  proxy is ignored with a warning; a usable `https_proxy` is still used.
+
 ## [1.4.3](https://github.com/Jude-A/lucidadl/compare/v1.4.2...v1.4.3) (2026-10-24)
 
 ### Fixed

@@ -23,6 +23,7 @@ import html as html_lib
 import json
 import os
 import re
+import sys
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
@@ -168,6 +169,82 @@ def _playlist_id(url: str) -> str:
     return ""
 
 
+# --- proxy environment ------------------------------------------------------
+
+# Proxy schemes httpx can use; SOCKS additionally needs the optional `socksio` package.
+_HTTPX_PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
+_proxy_warned = False
+
+
+def _env_proxies(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """The http/https/all proxies httpx would read (lowercase names win, as in urllib)."""
+    import urllib.request
+
+    if environ is None:
+        found = urllib.request.getproxies_environment()
+    else:
+        found = {}
+        for key, value in environ.items():
+            name = key.lower()
+            if name.endswith("_proxy") and value and (key == name or name[:-6] not in found):
+                found[name[:-6]] = value
+    return {k: found[k].strip() for k in ("https", "http", "all") if (found.get(k) or "").strip()}
+
+
+def _proxy_usable(url: str) -> bool:
+    scheme = urlparse(url).scheme.lower()
+    if scheme not in _HTTPX_PROXY_SCHEMES:
+        return False
+    if scheme.startswith("socks"):
+        import importlib.util
+
+        return importlib.util.find_spec("socksio") is not None  # httpx's SOCKS extra
+    return True
+
+
+def _redact_proxy(url: str) -> str:
+    """scheme://host:port only, never credentials."""
+    parsed = urlparse(url)
+    host = parsed.hostname or "?"
+    return f"{parsed.scheme}://{host}" + (f":{parsed.port}" if parsed.port else "")
+
+
+def httpx_proxy_settings(environ: Optional[Dict[str, str]] = None
+                         ) -> Tuple[Dict[str, Any], Optional[str]]:
+    """httpx client keyword arguments that skip a proxy httpx cannot use.
+
+    httpx refuses to build a client at all when e.g. ``all_proxy=socks://...`` is set.
+    When every configured proxy is usable this returns ``{}`` and httpx reads the
+    environment exactly as before. Otherwise the unusable entries are ignored: all of
+    lucidadl's traffic is HTTPS, so a usable ``https_proxy`` (else ``all_proxy``) is
+    passed explicitly; with none left the client connects directly. The second value
+    is a warning to show (``None`` when nothing was ignored)."""
+    proxies = _env_proxies(environ)
+    ignored = [f"{k}_proxy={_redact_proxy(v)}" for k, v in proxies.items()
+               if not _proxy_usable(v)]
+    if not ignored:
+        return {}, None
+    for key in ("https", "all"):
+        url = proxies.get(key)
+        if url and _proxy_usable(url):
+            return ({"proxy": url},
+                    f"ignoring unsupported proxy {', '.join(ignored)}; "
+                    f"using {key}_proxy={_redact_proxy(url)}")
+    return ({"trust_env": False},
+            f"ignoring unsupported proxy {', '.join(ignored)}; no usable HTTPS proxy "
+            "is set, so lucidadl connects directly")
+
+
+def _proxy_kwargs(log=None) -> Dict[str, Any]:
+    """`httpx_proxy_settings` for the current environment, warning once per run."""
+    global _proxy_warned
+    kwargs, warning = httpx_proxy_settings()
+    if warning and not _proxy_warned:
+        _proxy_warned = True
+        (log or (lambda m: print(m, file=sys.stderr)))(f"  ⚠ {warning}")
+    return kwargs
+
+
 class LucidaClient:
     """All lucida.to calls over httpx, carrying the cf_clearance cookie + Chrome UA."""
 
@@ -197,6 +274,7 @@ class LucidaClient:
             timeout=httpx.Timeout(60.0, read=600.0),
             limits=httpx.Limits(max_connections=max(8, self.jobs * 2),
                                 max_keepalive_connections=max(8, self.jobs)),
+            **_proxy_kwargs(self.log),
         )
 
     def _headers(self) -> Dict[str, str]:
@@ -507,7 +585,7 @@ async def _public_get(url: str, headers: Optional[Dict[str, str]] = None):
     }
     request_headers.update(headers or {})
     async with httpx.AsyncClient(headers=request_headers, follow_redirects=True,
-                                 timeout=30.0) as client:
+                                 timeout=30.0, **_proxy_kwargs()) as client:
         for attempt in range(3):
             try:
                 response = await client.get(url)
