@@ -147,11 +147,30 @@ lucida album "Daft Punk - Discovery"
 A direct Qobuz or Amazon URL can be used in place of the search text. Albums are
 expanded and downloaded track by track so the available parallelism is preserved.
 
+Search text can be `Artist - Title` or `Artist Title`. A result is downloaded
+automatically only when the match is certain: the requested artist is the primary
+credit, the title matches, and nothing marks it as a cover, karaoke, tribute, remix,
+sped-up, live, acoustic, instrumental or similar version that the search text did
+not ask for. A title without an artist, or two equally good but different results,
+are never downloaded automatically. It is better to report "no confident match"
+than to download the wrong recording.
+
+Search engines often rank covers that repeat the artist's name in their titles above the
+original. When the exact text finds no confident match, lucidadl also searches the title
+alone (learning the artist from the first results for `Artist Title` text) and then the
+other service, and grades every result against what you typed.
+
 Use interactive search when you want to choose the result yourself:
 
 ```bash
 lucida search "Discovery Daft Punk"
 ```
+
+Tracks are listed before albums. Each result shows its duration, its service and a
+confidence mark: `★ HIGH` (recommended, the
+one automatic downloads would pick), `? MEDIUM` (plausible, check it) or `✗ LOW`
+(wrong artist, cover or alternate version, with the reason). Choosing a `LOW`
+result asks for confirmation first.
 
 ### 2. Many tracks or albums from a text file
 

@@ -13,10 +13,10 @@ from typing import Dict, List, Optional, Tuple
 import click
 
 from . import __version__
-from . import api, organize, paths, progress, transcode, utils
-from .api import (LucidaClient, default_country, normalize_service, DOWNSCALE_CHOICES,
-                  playlist_source, playlist_source_name, LUCIDA)
-from .downloader import preview_tracks, run_batch
+from . import api, matching, organize, paths, progress, transcode, utils
+from .api import (LucidaClient, LucidaError, default_country, normalize_service,
+                  DOWNSCALE_CHOICES, playlist_source, playlist_source_name, LUCIDA)
+from .downloader import preview_tracks, run_batch, search_candidates
 from .models import FailedItem
 from .session import (lucida_context, ensure_cleared, get_page, BrowserClosed,
                       acquire_clearance, load_clearance, chromium_installed,
@@ -479,9 +479,47 @@ async def _retry(items: List[FailedItem], service: str, country: Optional[str],
 
 # --- interactive search ----------------------------------------------------
 
+_SEARCH_LIMIT = 15
+_BADGES = {matching.HIGH: ("★", "HIGH", "green"),
+           matching.MEDIUM: ("?", "MEDIUM", "yellow"),
+           matching.LOW: ("✗", "LOW", "red")}
+
+
+def _rank_entries(query, res):
+    """Grade search results with the same rules automatic downloads use.
+
+    Returns ``(kind, item, match)`` triples, tracks then albums (a search is usually
+    for a song), each kind ordered best first (confidence, then score, then the
+    service's own order) and capped at ``_SEARCH_LIMIT``."""
+    entries = []
+    for kind, bucket in (("track", "tracks"), ("album", "albums")):
+        ranked = matching.rank(query, res.get(bucket) or [])
+        entries += [(kind, m.item, m) for m in ranked[:_SEARCH_LIMIT]]
+    return entries
+
+
+def _entry_label(item, kind="track"):
+    """One-line description: title — artist  [album]  m:ss."""
+    parts = [f"{item.get('title', '?')} — {item.get('artist', '?')}"]
+    if kind == "track" and item.get("album"):
+        parts.append(f"[{item['album']}]")
+    length = matching.format_duration(item.get("duration"))
+    if length:
+        parts.append(length)
+    if item.get("service"):
+        parts.append(f"· {item['service']}")
+    return "  ".join(parts)
+
+
+def _match_note(match):
+    return "; ".join(match.warnings)
+
+
 async def _search_entries(query, service, hidden=False, country=None):
-    """Run a search and return a flat list of (kind, item) entries (albums then tracks).
-    Shared by the CLI `search` prompt and the TUI's arrow-key picker."""
+    """Run a search (with variants and the fallback service, see
+    ``downloader.search_candidates``) and return ranked ``(kind, item, match)``
+    entries, tracks then albums. Shared by the CLI `search` prompt and the TUI's
+    arrow-key picker. Raises ``LucidaError`` when every service failed upstream."""
     cc = country or default_country(service)
     cf, ua = load_clearance()
     if not ua:
@@ -490,12 +528,83 @@ async def _search_entries(query, service, hidden=False, country=None):
                           country=cc, log=click.echo)
     await client.start_http()
     try:
-        res = await client.search(query, service)
+        res = await search_candidates(client, query, service)
     finally:
         await client.aclose()
-    entries = [("album", it) for it in (res.get("albums") or [])[:15]]
-    entries += [("track", it) for it in (res.get("tracks") or [])[:15]]
+    entries = _rank_entries(query, res)
+    errors = res.get("errors") or []
+    if errors and not entries:
+        raise LucidaError("lucida.to did not answer (" + "; ".join(errors) +
+                          ") — the service may be down, try again later")
+    if errors:
+        click.secho("  ⚠ " + "; ".join(errors) + " — showing results from the other "
+                    "service", fg="yellow")
     return entries
+
+
+def _partition_entries(entries):
+    """Split ranked entries for display: ``(candidates, rejected, unrelated)``.
+
+    candidates: HIGH / MEDIUM, worth showing first. rejected: LOW but about the
+    requested song (wrong artist, cover, karaoke, remix ...), listed separately with
+    the reason. unrelated: LOW with a title that does not match at all (e.g. the rest
+    of a covers album) — hidden, only counted."""
+    candidates = [e for e in entries if e[2].confidence != matching.LOW]
+    rejected = [e for e in entries
+                if e[2].confidence == matching.LOW and e[2].title_match != matching.WEAK]
+    unrelated = [e for e in entries
+                 if e[2].confidence == matching.LOW and e[2].title_match == matching.WEAK]
+    return candidates, rejected, unrelated
+
+
+def _no_confident_message(query):
+    return (f"No confident original recording found for {query!r}. Nothing below is "
+            "recommended; try `Artist - Title` or another service (-s).")
+
+
+def _print_entry(numbered, kind, item, match):
+    numbered.append((kind, item, match))
+    mark, word, colour = _BADGES[match.confidence]
+    tag = "album " if kind == "album" else ""
+    click.echo(f"  {len(numbered):>2}. ", nl=False)
+    click.secho(f"{mark} {word:<6}", fg=colour, nl=False)
+    click.echo(f"  {tag}{_entry_label(item, kind)}")
+    if match.warnings and match.confidence != matching.HIGH:
+        click.secho(f"             ⚠ {_match_note(match)}", fg=colour, dim=True)
+
+
+def _print_search_results(query, entries):
+    """Print numbered results with confidence badges; return the numbered list.
+    Unrelated results are not listed (and so cannot be picked by number)."""
+    numbered = []
+    candidates, rejected, unrelated = _partition_entries(entries)
+    if not any(m.confidence == matching.HIGH for _, _, m in entries):
+        click.secho("\n" + _no_confident_message(query), fg="yellow", bold=True)
+    for kind, heading in (("track", "Tracks"), ("album", "Albums")):
+        rows = [(k, it, m) for k, it, m in candidates if k == kind]
+        if not rows:
+            continue
+        best = matching.choose_from([m for _, _, m in rows])
+        if best is not None:
+            note = f"best match: {best.item.get('title', '?')} — {best.item.get('artist', '?')}"
+            colour = "green"
+        elif any(m.confidence == matching.HIGH for _, _, m in rows):
+            note = "several equally good matches — pick one"
+            colour = "yellow"
+        else:
+            note = "uncertain — check before downloading"
+            colour = "yellow"
+        click.secho(f"\n{heading}:", fg="cyan", nl=False)
+        click.secho(f"  ({note})", fg=colour)
+        for k, it, m in rows:
+            _print_entry(numbered, k, it, m)
+    if rejected:
+        click.secho("\nRejected — not the requested recording:", fg="red")
+        for k, it, m in rejected:
+            _print_entry(numbered, k, it, m)
+    if unrelated:
+        click.secho(f"\n  ({len(unrelated)} unrelated result(s) hidden)", dim=True)
+    return numbered
 
 
 async def _search(query, service, country, downscale, out, organize_on, jobs,
@@ -511,25 +620,15 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
                     fg="red")
         return {"ok": 0, "skip": 0, "fail": 1}, []
 
-    albums = [it for kind, it in entries if kind == "album"]
-    tracks = [it for kind, it in entries if kind == "track"]
-    numbered = []
-    if albums:
-        click.secho("\nAlbums:", fg="cyan")
-        for it in albums:
-            numbered.append(("album", it))
-            click.echo(f"  {len(numbered):>2}. {it.get('title', '?')} — "
-                       f"{it.get('artist', '?')}")
-    if tracks:
-        click.secho("\nTracks:", fg="cyan")
-        for it in tracks:
-            numbered.append(("track", it))
-            alb = f"  [{it.get('album', '')}]" if it.get("album") else ""
-            click.echo(f"  {len(numbered):>2}. {it.get('title', '?')} — "
-                       f"{it.get('artist', '?')}{alb}")
-    if not numbered:
+    if not entries:
         click.secho("No results.", fg="yellow")
         return {"ok": 0, "skip": 0, "fail": 1}, []
+    numbered = _print_search_results(query, entries)
+    if not numbered:
+        click.secho("No result is related to the search.", fg="yellow")
+        return {"ok": 0, "skip": 0, "fail": 1}, []
+    click.secho("  ★ recommended   ? uncertain — check before downloading   "
+                "✗ unlikely (wrong artist / cover / alternate version)", dim=True)
 
     try:
         sel = (await asyncio.to_thread(input, "\nNumber to download (Enter = cancel): ")).strip()
@@ -541,7 +640,17 @@ async def _search(query, service, country, downscale, out, organize_on, jobs,
     if not sel.isdigit() or not (1 <= int(sel) <= len(numbered)):
         click.secho("Invalid selection.", fg="red")
         return {"ok": 0, "skip": 0, "fail": 1}, []
-    kind, item = numbered[int(sel) - 1]
+    kind, item, match = numbered[int(sel) - 1]
+    if match.confidence == matching.LOW:
+        click.secho(f"This result is unlikely to be what you searched for: "
+                    f"{_match_note(match)}.", fg="red")
+        try:
+            sure = (await asyncio.to_thread(input, "Download anyway? [y/N]: ")).strip()
+        except EOFError:
+            sure = ""
+        if sure.lower() not in ("y", "yes"):
+            click.echo("Cancelled.")
+            return None
     return await _run([item["url"]], kind, service, country, downscale, out, hidden,
                       jobs, dedup=False, organize_on=organize_on, to_fmt=to_fmt,
                       bitrate=bitrate, keep_orig=keep_orig, force=force)

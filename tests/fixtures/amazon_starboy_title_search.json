@@ -1,0 +1,99 @@
+{
+ "_note": "Reconstructed from a live Lucida Amazon search for 'Starboy' on 2026-12-07 (titles, credits, album and the first track's URL and length as observed; other IDs and lengths are placeholders). Used with amazon_the_weeknd_starboy.json to model the title-only follow-up search.",
+ "results": {
+  "albums": [
+   {
+    "title": "Starboy [Explicit]",
+    "url": "https://music.amazon.com/albums/B01LYL6ALBUM?musicTerritory=US",
+    "artists": [
+     {
+      "name": "The Weeknd"
+     }
+    ]
+   }
+  ],
+  "tracks": [
+   {
+    "title": "Starboy [Explicit]",
+    "id": "B01LYL796X",
+    "url": "https://music.amazon.com/tracks/B01LYL796X?musicTerritory=US",
+    "trackNumber": 1,
+    "durationMs": 230000,
+    "artists": [
+     {
+      "name": "The Weeknd"
+     },
+     {
+      "name": "Daft Punk"
+     }
+    ],
+    "album": {
+     "title": "Starboy [Explicit]"
+    }
+   },
+   {
+    "title": "Die For You",
+    "id": "B01PLACE001",
+    "url": "https://music.amazon.com/tracks/B01PLACE001?musicTerritory=US",
+    "trackNumber": 17,
+    "durationMs": 260000,
+    "artists": [
+     {
+      "name": "The Weeknd"
+     }
+    ],
+    "album": {
+     "title": "Starboy [Explicit]"
+    }
+   },
+   {
+    "title": "Party Monster",
+    "id": "B01PLACE002",
+    "url": "https://music.amazon.com/tracks/B01PLACE002?musicTerritory=US",
+    "trackNumber": 2,
+    "durationMs": 249000,
+    "artists": [
+     {
+      "name": "The Weeknd"
+     }
+    ],
+    "album": {
+     "title": "Starboy [Explicit]"
+    }
+   },
+   {
+    "title": "Starboy (Kygo Remix)",
+    "id": "B01PLACE003",
+    "url": "https://music.amazon.com/tracks/B01PLACE003?musicTerritory=US",
+    "trackNumber": 19,
+    "durationMs": 233000,
+    "artists": [
+     {
+      "name": "The Weeknd"
+     },
+     {
+      "name": "Daft Punk"
+     }
+    ],
+    "album": {
+     "title": "Starboy (Deluxe) [Clean]"
+    }
+   },
+   {
+    "title": "Starboy (Made Famous by The Weeknd & Daft Punk)",
+    "id": "B01PLACE004",
+    "url": "https://music.amazon.com/tracks/B01PLACE004?musicTerritory=US",
+    "trackNumber": 1,
+    "durationMs": 229000,
+    "artists": [
+     {
+      "name": "Hits Selection"
+     }
+    ],
+    "album": {
+     "title": "Starboy (Made Famous by The Weeknd & Daft Punk)"
+    }
+   }
+  ]
+ }
+}
