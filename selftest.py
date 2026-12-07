@@ -1111,6 +1111,64 @@ with _patch.object(_cli, "_search", _AsyncMock(return_value=None)):
     _search_cancelled = _runner.invoke(_cli.cli, ["search", "anything"])
 check("search: explicit cancellation returns exit 0", _search_cancelled.exit_code == 0)
 
+# --max-size: an oversize download is replaced by the best version that fits
+import shutil as _shutil, subprocess as _sp, tempfile as _tempfile
+import mutagen as _mutagen
+from lucidadl import transcode as _tc
+_fit_dir = _tempfile.mkdtemp()
+
+
+def _make_flac(name, seconds, bits, rate):
+    path = _os.path.join(_fit_dir, name)
+    _sp.run([_tc.ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+             "-i", f"anoisesrc=d={seconds}:c=pink:r={rate}:a=0.5", "-ac", "2",
+             "-sample_fmt", "s32" if bits == 24 else "s16", "-c:a", "flac",
+             "-metadata", "title=Fit Test", "-metadata", "artist=Tester", path], check=True)
+    return path
+
+
+try:
+    _hires = _make_flac("hires.flac", 20, 24, 96000)
+    _hires_mb = _os.path.getsize(_hires) / 1e6
+    _p, _note = _tc.fit_size(_hires, int(_hires_mb * 0.6 * 1e6))
+    _info = _mutagen.File(_p)
+    check("max-size: Hi-Res FLAC over the limit becomes 16-bit FLAC first",
+          _p == _hires and _info.info.bits_per_sample == 16
+          and _info.info.sample_rate == 48000 and "FLAC 16-bit" in _note
+          and _os.path.getsize(_p) <= _hires_mb * 0.6 * 1e6
+          and _info.get("title") == ["Fit Test"])
+    _cd = _make_flac("cd.flac", 20, 16, 44100)
+    _limit = int(_os.path.getsize(_cd) * 0.7)   # ~400 kbps fits: expect 320
+    _p2, _note2 = _tc.fit_size(_cd, _limit)
+    _info2 = _mutagen.File(_p2)
+    check("max-size: CD FLAC over the limit becomes the best MP3 that fits, original removed",
+          _p2.endswith(".mp3") and _os.path.getsize(_p2) <= _limit and "MP3 320 kbps" in _note2
+          and not _os.path.exists(_cd) and "Fit Test" in str(_info2.tags.get("TIT2")))
+    _small = _make_flac("small.flac", 3, 16, 44100)
+    check("max-size: a file under the limit is untouched",
+          _tc.fit_size(_small, 35_000_000) == (_small, ""))
+    _long = _make_flac("long.flac", 60, 16, 44100)
+    _p3, _note3 = _tc.fit_size(_long, 1_200_000)      # 60 s in 1.2 MB -> ~150 kbps
+    check("max-size: the bitrate steps down to fit a long track",
+          _p3.endswith(".mp3") and _os.path.getsize(_p3) <= 1_200_000
+          and "MP3 128 kbps" in _note3)
+    _tiny = _make_flac("tiny.flac", 20, 16, 44100)
+    try:
+        _tc.fit_size(_tiny, 50_000)
+        _tiny_raised = False
+    except RuntimeError:
+        _tiny_raised = True
+    check("max-size: an impossible limit fails and keeps the original",
+          _tiny_raised and _os.path.exists(_tiny)
+          and not _os.path.exists(_os.path.join(_fit_dir, "tiny.mp3")))
+finally:
+    _shutil.rmtree(_fit_dir, ignore_errors=True)
+
+with _patch.object(_cli, "_run", _AsyncMock(return_value=({"ok": 1, "skip": 0, "fail": 0}, []))):
+    _runner.invoke(_cli.cli, ["track", "x - y", "--max-size", "35"])
+check("max-size: the option reaches the download run", _cli._MAX_SIZE_MB == 35)
+_cli._MAX_SIZE_MB = None
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

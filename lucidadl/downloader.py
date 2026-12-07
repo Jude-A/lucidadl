@@ -343,6 +343,33 @@ async def _download_target(client, state, target, country, out, dedup, organize_
                 ))
             return
 
+    if tx and tx.get("max_mb"):
+        limit = int(tx["max_mb"] * 1_000_000)
+        fitted, fit_error = [], None
+        for fp in finals:
+            try:
+                new_path, note = await asyncio.to_thread(transcode.fit_size, fp, limit)
+                fitted.append(new_path)
+                if note:
+                    log(f"  ↘ {os.path.basename(fp)}: {note}")
+            except Exception as e:
+                fitted.append(fp)
+                fit_error = e
+        finals = fitted
+        if fit_error is not None:
+            if reserved:
+                state.release(state_key)
+            reporter.finish(task_key, False,
+                            f"  ✗ {label}: over the {tx['max_mb']:g} MB limit and no smaller "
+                            f"version could be made (file kept): {fit_error}")
+            async with lock:
+                totals["fail"] += 1
+                failed.append(FailedItem(
+                    "track", target.get("source_line") if collection else url,
+                    collection or "", target.get("track_no") if collection else "",
+                ))
+            return
+
     async with lock:
         totals["ok"] += 1
     shown = os.path.relpath(finals[0], out) if finals else os.path.basename(path)
