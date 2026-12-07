@@ -24,10 +24,8 @@ def _query_variants(line: str) -> List[str]:
     literal "Artist - Title" (niche or multi-artist tracks), but matches the title alone,
     so we fall back to the title and to a primary-artist + title form. Broadened variants
     are artist-gated by the caller so they can't pick a wrong-artist track."""
-    if " - " in line:
-        artist, title = (p.strip() for p in line.split(" - ", 1))
-    else:
-        artist, title = "", line.strip()
+    parsed = matching.parse_query(line)        # also accepts en/em dashes
+    artist, title = parsed.artist, parsed.title
     out = [line]
     if artist and title:
         primary = re.split(r"\s*(?:,|&|/| feat\.?| ft\.?| x | vs\.?| with )\s*",
@@ -44,6 +42,77 @@ def _query_variants(line: str) -> List[str]:
     return uniq
 
 
+def _inferred_variants(line: str, items: List[Dict]) -> List[str]:
+    """Extra searches for "Artist Title" typed without a separator, once a first search
+    shows where the artist ends ("the weeknd starboy" -> "starboy", ...). Search
+    engines rank covers that repeat the artist's name in their titles above the
+    original, so the title alone often finds the real recording."""
+    if matching.parse_query(line).explicit:
+        return []
+    q = matching.resolve_query(line, items)
+    if not q.artist:
+        return []
+    return [v for v in _query_variants(f"{q.artist} - {q.title}")
+            if v.lower() != line.lower() and v.lower() != f"{q.artist} - {q.title}".lower()]
+
+
+def _services_for(service: str, strict: bool) -> List[str]:
+    services = [service]
+    if not strict:
+        for s in FALLBACK_SERVICES:
+            if normalize_service(s) != normalize_service(service):
+                services.append(s)
+    return services
+
+
+async def search_candidates(client: LucidaClient, query: str, service: str,
+                            strict: bool = False, timeout: float = 45.0) -> Dict:
+    """Interactive search: the typed query, then its variants, then the fallback
+    service — stopping as soon as a HIGH match exists — merged and de-duplicated.
+
+    Every result is later graded against the ORIGINAL query, so variants widen the
+    net without lowering the bar. Each result records the service it came from.
+    Returns ``{"albums", "tracks", "errors"}``; ``errors`` lists services that failed
+    (HTTP error, timeout) so a dead provider is not reported as "No results"."""
+    merged: Dict[str, List[Dict]] = {"albums": [], "tracks": []}
+    seen = set()
+    errors: List[str] = []
+
+    def high_found() -> bool:
+        return any(m.confidence == matching.HIGH
+                   for bucket in ("albums", "tracks")
+                   for m in matching.rank(query, merged[bucket]))
+
+    async def run(q: str, svc: str) -> Dict:
+        # Only a slow upstream is absorbed here (Cloudflare answers 524 after ~100s);
+        # other errors such as an expired clearance still reach the caller.
+        try:
+            return await asyncio.wait_for(client.search(q, svc), timeout)
+        except asyncio.TimeoutError:
+            return {"error": f"no answer within {int(timeout)}s"}
+
+    for svc in _services_for(service, strict):
+        first = await run(query, svc)
+        batches = [first]
+        found = (first.get("tracks") or []) + (first.get("albums") or [])
+        variants = (_query_variants(query)[1:] or _inferred_variants(query, found))
+        if variants and not any(m.confidence == matching.HIGH
+                                for m in matching.rank(query, found)):
+            batches += await asyncio.gather(*(run(v, svc) for v in variants))
+        failed = [b.get("error") for b in batches if b and b.get("error")]
+        if failed and len(failed) == len(batches):
+            errors.append(f"{svc}: {failed[0]}")
+        for res in batches:
+            for bucket in ("albums", "tracks"):
+                for it in (res or {}).get(bucket) or []:
+                    if it.get("url") and it["url"] not in seen:
+                        seen.add(it["url"])
+                        merged[bucket].append(dict(it, service=normalize_service(svc)))
+        if high_found():
+            break
+    return {**merged, "errors": errors}
+
+
 async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
                        log, strict: bool = False, quiet: bool = False,
                        expected_duration: Optional[float] = None) -> Optional[str]:
@@ -56,18 +125,20 @@ async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
     line = line.strip()
     if line.lower().startswith("http"):
         return line
-    services = [service]
-    if not strict:
-        for s in FALLBACK_SERVICES:
-            if normalize_service(s) != normalize_service(service):
-                services.append(s)
+    services = _services_for(service, strict)
     bucket = "albums" if kind == "album" else "tracks"
-    variants = _query_variants(line)
     nearest: Optional[matching.Match] = None
     for i, svc in enumerate(services):
-        for v_idx, q in enumerate(variants):
+        variants = _query_variants(line)
+        v_idx = 0
+        while v_idx < len(variants):
+            q = variants[v_idx]
             res = await client.search(q, svc)
             items = res.get(bucket) or []
+            if v_idx == 0 and len(variants) == 1:
+                # "Artist Title" without a separator: learn the split from the results.
+                variants += _inferred_variants(line, items)
+            v_idx += 1
             if not items:
                 continue
             ranked = matching.rank(line, items, expected_duration)
@@ -80,7 +151,7 @@ async def _resolve_url(client: LucidaClient, line: str, service: str, kind: str,
             if not quiet:  # playlists (many items) suppress this per-track confirmation
                 chosen = best.item
                 tag = f" [fallback {svc}]" if i else ""
-                via = "" if v_idx == 0 else f' [via "{q}"]'
+                via = "" if v_idx == 1 else f' [via "{q}"]'
                 length = matching.format_duration(chosen.get("duration"))
                 length = f" {length}" if length else ""
                 log(f"  ↳ chosen: \"{chosen.get('title', '?')}\" — "

@@ -275,12 +275,17 @@ class LucidaClient:
         blob = _between(r.text, _PD_START, _PD_END)
         if not blob:
             self.log(f"  (no search data; status {r.status_code})")
-            return {"tracks": [], "albums": [], "artists": []}
+            # "error" separates "lucida.to failed" from "nothing matched" for callers
+            # that report it (interactive search); others only read the lists.
+            return {"tracks": [], "albums": [], "artists": [],
+                    "error": f"HTTP {r.status_code}" if r.status_code != 200
+                    else "no search data in the page"}
         try:
             data = pyjson5.loads(blob)
         except Exception as e:
             self.log(f"  (search parse: {e})")
-            return {"tracks": [], "albums": [], "artists": []}
+            return {"tracks": [], "albums": [], "artists": [],
+                    "error": "unreadable search data"}
         return _extract_search_results(data)
 
     # -- item page -> token + tracks ----------------------------------------

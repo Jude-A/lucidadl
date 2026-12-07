@@ -14,9 +14,9 @@ import click
 
 from . import __version__
 from . import api, matching, organize, paths, progress, transcode, utils
-from .api import (LucidaClient, default_country, normalize_service, DOWNSCALE_CHOICES,
-                  playlist_source, playlist_source_name, LUCIDA)
-from .downloader import preview_tracks, run_batch
+from .api import (LucidaClient, LucidaError, default_country, normalize_service,
+                  DOWNSCALE_CHOICES, playlist_source, playlist_source_name, LUCIDA)
+from .downloader import preview_tracks, run_batch, search_candidates
 from .models import FailedItem
 from .session import (lucida_context, ensure_cleared, get_page, BrowserClosed,
                       acquire_clearance, load_clearance, chromium_installed,
@@ -488,11 +488,11 @@ _BADGES = {matching.HIGH: ("★", "HIGH", "green"),
 def _rank_entries(query, res):
     """Grade search results with the same rules automatic downloads use.
 
-    Returns ``(kind, item, match)`` triples, albums then tracks, each kind ordered best
-    first (confidence, then score, then the service's own order) and capped at
-    ``_SEARCH_LIMIT``."""
+    Returns ``(kind, item, match)`` triples, tracks then albums (a search is usually
+    for a song), each kind ordered best first (confidence, then score, then the
+    service's own order) and capped at ``_SEARCH_LIMIT``."""
     entries = []
-    for kind, bucket in (("album", "albums"), ("track", "tracks")):
+    for kind, bucket in (("track", "tracks"), ("album", "albums")):
         ranked = matching.rank(query, res.get(bucket) or [])
         entries += [(kind, m.item, m) for m in ranked[:_SEARCH_LIMIT]]
     return entries
@@ -506,6 +506,8 @@ def _entry_label(item, kind="track"):
     length = matching.format_duration(item.get("duration"))
     if length:
         parts.append(length)
+    if item.get("service"):
+        parts.append(f"· {item['service']}")
     return "  ".join(parts)
 
 
@@ -514,8 +516,10 @@ def _match_note(match):
 
 
 async def _search_entries(query, service, hidden=False, country=None):
-    """Run a search and return ranked ``(kind, item, match)`` entries (albums then
-    tracks). Shared by the CLI `search` prompt and the TUI's arrow-key picker."""
+    """Run a search (with variants and the fallback service, see
+    ``downloader.search_candidates``) and return ranked ``(kind, item, match)``
+    entries, tracks then albums. Shared by the CLI `search` prompt and the TUI's
+    arrow-key picker. Raises ``LucidaError`` when every service failed upstream."""
     cc = country or default_country(service)
     cf, ua = load_clearance()
     if not ua:
@@ -524,10 +528,18 @@ async def _search_entries(query, service, hidden=False, country=None):
                           country=cc, log=click.echo)
     await client.start_http()
     try:
-        res = await client.search(query, service)
+        res = await search_candidates(client, query, service)
     finally:
         await client.aclose()
-    return _rank_entries(query, res)
+    entries = _rank_entries(query, res)
+    errors = res.get("errors") or []
+    if errors and not entries:
+        raise LucidaError("lucida.to did not answer (" + "; ".join(errors) +
+                          ") — the service may be down, try again later")
+    if errors:
+        click.secho("  ⚠ " + "; ".join(errors) + " — showing results from the other "
+                    "service", fg="yellow")
+    return entries
 
 
 def _partition_entries(entries):
@@ -568,7 +580,7 @@ def _print_search_results(query, entries):
     candidates, rejected, unrelated = _partition_entries(entries)
     if not any(m.confidence == matching.HIGH for _, _, m in entries):
         click.secho("\n" + _no_confident_message(query), fg="yellow", bold=True)
-    for kind, heading in (("album", "Albums"), ("track", "Tracks")):
+    for kind, heading in (("track", "Tracks"), ("album", "Albums")):
         rows = [(k, it, m) for k, it, m in candidates if k == kind]
         if not rows:
             continue

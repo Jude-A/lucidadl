@@ -1267,6 +1267,99 @@ check("amazon starboy TUI: tells the user no confident original was found",
 check("amazon starboy TUI: a LOW pick needs confirmation and 'no' downloads nothing",
       _fq.confirmed and not _tui_went)
 
+# regression: the TUI search workflow for "the weeknd starboy" — Qobuz failing upstream,
+# Amazon ranking covers first for the literal text and the original for the title.
+from lucidadl.downloader import search_candidates as _search_candidates
+with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "tests", "fixtures",
+                       "amazon_starboy_title_search.json"), encoding="utf-8") as _f:
+    _amz_title = _esr(_json.load(_f))
+
+
+class _RouteSearch:
+    """Answers by (service, query); anything unrouted is an upstream failure."""
+
+    def __init__(self, routes, delay=None):
+        self.routes, self.delay, self.calls = routes, delay or {}, []
+
+    async def search(self, query, service):
+        self.calls.append((service, query))
+        if (service, query.lower()) in self.delay:
+            await _aio.sleep(self.delay[(service, query.lower())])
+        res = self.routes.get((service, query.lower()))
+        return res if res is not None else {"tracks": [], "albums": [], "error": "HTTP 524"}
+
+
+_routes = {("amazon", "the weeknd starboy"): _amz, ("amazon", "starboy"): _amz_title}
+_rs = _RouteSearch(_routes)
+_found = _aio.run(_search_candidates(_rs, "the weeknd starboy", "qobuz"))
+_wf = _cli._rank_entries("the weeknd starboy", _found)
+_wf_tracks = [(it, m) for k, it, m in _wf if k == "track"]
+check("workflow: original recording is the first track and HIGH",
+      _wf_tracks[0][0]["url"].startswith("https://music.amazon.com/tracks/B01LYL796X")
+      and _wf_tracks[0][1].confidence == matching.HIGH
+      and [m.confidence for _, m in _wf_tracks].count(matching.HIGH) == 1)
+check("workflow: covers from the literal search are still rejected",
+      all(m.confidence == matching.LOW for it, m in _wf_tracks
+          if "Weeknd" not in it["artist"] or "Remix" in it["title"]))
+check("workflow: title-only follow-up search was used",
+      ("amazon", "starboy") in [(s_, q.lower()) for s_, q in _rs.calls])
+check("workflow: failed Qobuz is reported, not shown as 'No results'",
+      _found["errors"] == ["qobuz: HTTP 524"])
+check("workflow: results remember their service",
+      {it.get("service") for _, it, _ in _wf} == {"amazon"})
+_rs_ok = _RouteSearch({("qobuz", "the weeknd starboy"): _amz_title})
+_aio.run(_search_candidates(_rs_ok, "the weeknd starboy", "qobuz"))
+check("workflow: a confident match on the chosen service needs no other search",
+      _rs_ok.calls == [("qobuz", "the weeknd starboy")])
+_rs_slow = _RouteSearch(_routes, delay={("qobuz", "the weeknd starboy"): 5})
+_slow = _aio.run(_search_candidates(_rs_slow, "the weeknd starboy", "qobuz", timeout=0.2))
+check("workflow: a hanging service times out and the fallback still answers",
+      _slow["errors"] == ["qobuz: no answer within 0s"] and _slow["tracks"])
+_logs = []
+check("workflow: automatic download of 'the weeknd starboy' picks the original",
+      _aio.run(_resolve_url(_RouteSearch(_routes), "the weeknd starboy", "qobuz", "track",
+                            _logs.append)).startswith(
+          "https://music.amazon.com/tracks/B01LYL796X"))
+with _patch.object(_cli, "load_clearance", return_value=("cf", "ua")), \
+        _patch.object(_cli, "LucidaClient") as _LC, \
+        _patch("builtins.input", side_effect=[""]):
+    _fake = _RouteSearch(_routes)
+    _LC.return_value.start_http = _AsyncMock()
+    _LC.return_value.aclose = _AsyncMock()
+    _LC.return_value.search = _fake.search
+    _wf_out = _runner.invoke(_cli.cli, ["search", "the", "weeknd", "starboy"]).output
+_first_row = next((ln for ln in _wf_out.splitlines() if ln.strip().startswith("1.")), "")
+check("workflow CLI: first listed row is the original, marked HIGH",
+      "HIGH" in _first_row and "Starboy [Explicit] — The Weeknd, Daft Punk" in _first_row
+      and "No confident original" not in _wf_out and "qobuz: HTTP 524" in _wf_out)
+with _patch.object(_cli, "load_clearance", return_value=("cf", "ua")), \
+        _patch.object(_cli, "LucidaClient") as _LC:
+    _LC.return_value.start_http = _AsyncMock()
+    _LC.return_value.aclose = _AsyncMock()
+    _LC.return_value.search = _RouteSearch({}).search
+    _down = _runner.invoke(_cli.cli, ["search", "the", "weeknd", "starboy"])
+check("workflow CLI: all services down says so instead of 'No results'",
+      "lucida.to did not answer" in _down.output and "No results" not in _down.output
+      and _down.exit_code == 1)
+
+_fq_wf = _FakeQuestionary("Starboy [Explicit] — The Weeknd, Daft Punk", confirm=False)
+_wf_went = []
+with _patch.object(_tui_mod, "_ask_text", return_value="the weeknd starboy"), \
+        _patch.object(_cli, "load_clearance", return_value=("cf", "ua")), \
+        _patch.object(_cli, "LucidaClient") as _LC:
+    _LC.return_value.start_http = _AsyncMock()
+    _LC.return_value.aclose = _AsyncMock()
+    _LC.return_value.search = _RouteSearch(_routes).search
+    _tui_mod._search_action({"service": "qobuz"}, _Mock(), _cli, _fq_wf,
+                            lambda items, kind, **k: _wf_went.append((items, kind)))
+_wf_first = str(_fq_wf.choices[0].title)
+check("workflow TUI: first choice is the original track, marked HIGH",
+      "HIGH" in _wf_first and "🎵 Starboy [Explicit] — The Weeknd, Daft Punk" in _wf_first)
+check("workflow TUI: picking it downloads that track without a warning prompt",
+      not _fq_wf.confirmed and _wf_went
+      and _wf_went[0][0][0].startswith("https://music.amazon.com/tracks/B01LYL796X")
+      and _wf_went[0][1] == "track")
+
 _help = _runner.invoke(_cli.cli, ["--help"])
 check("cli: developer debug command is hidden", "  debug " not in _help.output)
 _version = _runner.invoke(_cli.cli, ["--version"])

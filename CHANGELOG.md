@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Fixed
+- Interactive search and the TUI picker find the original when the literal search only
+  returns covers: they also search the title alone and the other service, list tracks
+  before albums and show each result's service. A service that fails upstream is
+  reported as such instead of "No results"; a hanging one is given up after 45 seconds.
+- `lucida track "Artist Title"` (without ` - `) retries with the title alone, like
+  `Artist - Title` already did.
 - Automatic downloads no longer pick a cover, karaoke, tribute, remix or sped-up
   version, or a same-titled track by another artist. A track is downloaded only when
   the requested artist is the primary credit and the title matches; otherwise the
